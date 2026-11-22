@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nflchallenge"
+version = "0.0.1"
+description = "Exact Python re-implementation of the XOR NFL Challenge 2.01 simulation engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nflchallenge = ["data/*.txt", "data/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+markers = [
+    "needs_game: needs the original game files (game/ or NFL_GAME)",
+    "needs_oracle: needs oracle/build (sh oracle/setup.sh)",
+]

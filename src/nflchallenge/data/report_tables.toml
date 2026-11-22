@@ -1,0 +1,202 @@
+# Tables of the snap's reporting (step 3.7): the penalty table and the animations of
+# overlay 8. Moved out of dgroup.txt by analysis/tools/move_tables.py; their bytes there
+# are "--". Format: see nflchallenge/tables.py; a farptr value is the data segment offset
+# of the text it points to (shown in the comment), which stays in dgroup.txt.
+# Every value must give back the original's bytes: tests/test_memory.py checks the
+# assembled data against the original's SHA-256.
+
+# The penalties (1A09:1D5B penalty, overlay 7): the code resolve_play gives, the yards
+# (+ against the defense, - against the offense; 0 = from the spot of the foul),
+# first_down (1 = automatic first down, -1 = loss of down: penalty advances the down
+# after the enforcement; 0 = neither), play_counts
+# (1 = the play's statistics count, up to the spot of the foul: stats_update DS:3CBA),
+# and the name shown in the penalty window (the data segment offset of the text,
+# which stays in dgroup.txt). Codes not in the table are not enforced.
+[penalties]
+address = 0x4703
+type = ["int16", "int16", "int16", "int16", "farptr"]
+columns = ["code", "yards", "first_down", "play_counts", "name"]
+rows = [
+  [    11,    -10,      0,      0, 0x1AFF], # 'Holding'
+  [    12,    -15,      0,      1, 0x1B07], # 'Clipping'
+  [    13,    -15,      0,      1, 0x1B10], # 'Illegal Block'
+  [    14,    -15,      0,      0, 0x1B1E], # 'Personal Foul'
+  [    15,    -10,      0,      0, 0x1B2C], # 'Offensive Pass Interference'
+  [    16,    -10,      0,      0, 0x1B48], # 'Ineligible Receiver'
+  [    17,    -10,      0,      0, 0x1B5C], # 'Illegal Use of Hands'
+  [    18,      0,     -1,      0, 0x1B71], # 'Intentional Grounding'
+  [    20,     -5,      0,      0, 0x1B87], # 'Illegal Motion'
+  [    21,     -5,      0,      0, 0x1B96], # 'Illegal Formation'
+  [    22,     -5,      0,      0, 0x1BA8], # 'Illegal Procedure'
+  [    23,     -5,      0,      0, 0x1BBA], # 'False Start'
+  [    24,     -5,      0,      0, 0x1BC6], # 'Offsides'
+  [    25,     -5,      0,      0, 0x1BCF], # 'Delay of Game'
+  [    31,      5,      1,      0, 0x1BDD], # 'Defensive Holding'
+  [    32,      5,      0,      1, 0x1BEF], # 'Face Mask 1'
+  [    33,     15,      1,      1, 0x1BFB], # 'Face Mask 2'
+  [    34,     15,      1,      1, 0x1C07], # 'Personal Foul'
+  [    35,     15,      1,      1, 0x1C15], # 'Unsportsmanlike Conduct'
+  [    36,     15,      1,      1, 0x1C2D], # 'Unnecessary Roughness'
+  [    37,     15,      1,      0, 0x1C43], # 'Roughing the Passer'
+  [    38,      5,      1,      0, 0x1C57], # 'Illegal Contact'
+  [    39,      5,      1,      0, 0x1C67], # 'Illegal Chuck'
+  [    40,     15,      1,      0, 0x1C75], # 'Illegal Hands in Face'
+  [    41,      0,      1,      0, 0x1C8B], # 'Pass Interference'
+  [    43,      5,      0,      0, 0x1C9D], # 'Encroachment'
+  [    44,      5,      0,      0, 0x1CAA], # 'Offsides'
+  [    51,    -10,      0,      0, 0x1CB3], # 'Ineligible Receiver'
+  [    52,     -5,      0,      0, 0x1CC7], # 'Holding'
+  [    53,      5,      1,      1, 0x1CCF], # 'Face Mask 1'
+  [    54,     15,      1,      1, 0x1CDB], # 'Face Mask 2'
+  [    55,     15,      1,      1, 0x1CE7], # 'Unnecessary Roughness'
+  [    56,     15,      1,      1, 0x1CFD], # 'Interference with the Catcher'
+  [    57,     -5,      0,      0, 0x1D1B], # 'Kick too Short'
+  [    58,     -5,      0,      0, 0x1D2A], # 'Kick Out of Bounds'
+  [    60,     -5,      0,      0, 0x1D3D], # 'Offsides'
+  [    71,    -10,      1,      1, 0x1D46], # 'Holding'
+  [    72,    -15,      1,      1, 0x1D4E], # 'Clipping'
+  [    73,    -15,      1,      1, 0x1D57], # 'Illegal Block'
+  [    74,    -10,      1,      1, 0x1D65], # 'Illegal Use of Hands'
+  [    75,     15,      1,      0, 0x1D7A], # 'Roughing the Kicker'
+  [    76,      5,      1,      0, 0x1D8E], # 'Running into the Kicker'
+  [    91,      0,      0,      0, 0x1DA6], # 'Illegal Block & Face Mask 1'
+]
+
+# The big letters of the banners and the touchdown animation (overlay 8, 2091): for
+# each character (0 unknown, 1-10 the digits, 11-36 A-Z, 37 blank, 38 '-') its three
+# rows, as offsets of strings in dgroup.txt (the first use sets bit 7 of every
+# character but blanks, 'z' becomes 0xDC: the block graphics).
+[big_font]
+address = 0x4A2B
+type = "farptr"
+columns = ["row1", "row2", "row3"]
+rows = [
+  [0x26CF, 0x26D1, 0x26D3], # ' ' ' ' ' '
+  [0x26D5, 0x26D9, 0x26DD], # '[_[' '[ [' '[z['
+  [0x26E1, 0x26E5, 0x26E9], # '^[ ' ' [ ' 'z[z'
+  [0x26ED, 0x26F1, 0x26F5], # '__[' '[__' '[zz'
+  [0x26F9, 0x26FD, 0x2701], # '__[' ' _[' 'zz['
+  [0x2705, 0x2709, 0x270D], # '[^ ' '_[_' ' [ '
+  [0x2711, 0x2715, 0x2719], # ' [_' ' _[' 'zz['
+  [0x271D, 0x2721, 0x2725], # '[__' '[_[' '[z['
+  [0x2729, 0x272D, 0x2731], # '__[' ' ^]' ' [ '
+  [0x2735, 0x2739, 0x273D], # '[_[' '[_[' '[z['
+  [0x2741, 0x2745, 0x2749], # '[_[' '__[' 'zz['
+  [0x274D, 0x2752, 0x2757], # '[__[' '[__[' '[  ['
+  [0x275C, 0x2761, 0x2766], # '[__]' '[__[' '[zz['
+  [0x276B, 0x276F, 0x2773], # '[__' '[  ' '[zz'
+  [0x2777, 0x277C, 0x2781], # '[_[[' '[  [' '[z[['
+  [0x2786, 0x278B, 0x2790], # '[___' '[__ ' '[zzz'
+  [0x2795, 0x279A, 0x279F], # '[___' '[__ ' '[   '
+  [0x27A4, 0x27A9, 0x27AE], # '[___' '[ zz' '[zz['
+  [0x27B3, 0x27B7, 0x27BB], # '[ [' '[_[' '[ ['
+  [0x27BF, 0x27C3, 0x27C7], # '_[_' ' [ ' 'z[z'
+  [0x27CB, 0x27D0, 0x27D5], # '__[_' '  [ ' '[z[ '
+  [0x27DA, 0x27DF, 0x27E4], # '[  [' '[_[_' '[ [z'
+  [0x27E9, 0x27EE, 0x27F3], # '[   ' '[   ' '[zzz'
+  [0x27F8, 0x27FD, 0x2802], # '[[[[' '[^][' '[^]['
+  [0x2807, 0x280C, 0x2811], # '[[][' '[^][' '[^[['
+  [0x2816, 0x281B, 0x2820], # '[__[' '[  [' '[zz['
+  [0x2825, 0x2829, 0x282D], # '[_[' '[__' '[  '
+  [0x2831, 0x2836, 0x283B], # '[_[ ' '[ [ ' '[z[z'
+  [0x2840, 0x2845, 0x284A], # '[__[' '[_[_' '[ [z'
+  [0x284F, 0x2853, 0x2857], # '[__' '__[' 'zz['
+  [0x285B, 0x285F, 0x2863], # '_[_' ' [ ' ' [ '
+  [0x2867, 0x286B, 0x286F], # '[ [' '[ [' '[z['
+  [0x2873, 0x2877, 0x287B], # '[ [' '^ ]' ' [ '
+  [0x287F, 0x2884, 0x2889], # '[^][' '[^][' '[[[['
+  [0x288E, 0x2892, 0x2896], # '[ [' '^[]' '[ ['
+  [0x289A, 0x289E, 0x28A2], # '[ [' '^z]' ' [ '
+  [0x28A6, 0x28AA, 0x28AE], # '__[' '^[]' '[zz'
+  [0x28B2, 0x28B5, 0x28B8], # '  ' '  ' '  '
+  [0x28BB, 0x28BC, 0x28BD], # '' '' ''
+]
+
+# The width of each big character, in the order of big_font.
+[big_font_width]
+address = 0x4BFF
+type = "int16"
+columns = ["width"]
+values = [
+       1,
+       3,
+       3,
+       3,
+       3,
+       3,
+       3,
+       3,
+       3,
+       3,
+       3,
+       4,
+       4,
+       3,
+       4,
+       4,
+       4,
+       4,
+       3,
+       3,
+       4,
+       4,
+       4,
+       4,
+       4,
+       4,
+       3,
+       4,
+       4,
+       3,
+       3,
+       3,
+       3,
+       4,
+       3,
+       3,
+       3,
+       2,
+       0,
+]
+
+# The touchdown animation's picture (20EA), nine rows of text: every character but a
+# blank becomes '*'.
+[td_picture]
+address = 0x4C64
+type = "farptr"
+columns = ["row"]
+values = [
+  0x28BE,                 # '[[[[[[[[[[[[[[[[[[    [[[[[[[[[[[aa    '
+  0x28E6,                 # '[[[[[[[[[[[[[[[[[[    [[[[[[[[[[[[[[a  '
+  0x290E,                 # '       [[[[           [[[[     _[[[[[] '
+  0x2936,                 # '       [[[[           [[[[        ^[[[]'
+  0x295E,                 # '       [[[[           [[[[        ^[[[['
+  0x2986,                 # '       [[[[           [[[[        ^[[[]'
+  0x29AE,                 # '       [[[[           [[[[     a[[[[[] '
+  0x29D6,                 # '       [[[[           [[[[[[[[[[[[[[_  '
+  0x29FE,                 # '       [[[[           [[[[[[[[[[[__    '
+]
+
+# The touchdown animation's colours in colour modes other than 1 and 2, in turn.
+[td_colors]
+address = 0x4C88
+type = "int16"
+columns = ["color"]
+values = [
+     127,
+     119,
+     112,
+]
+
+# The field goal / extra point animation (216B): the first screen row of the field,
+# and the colours of the sky (rows 4-18), the stands (19 to the ground row), the goal
+# post, the cross bar, the field and the ball. The colours are the colour-display
+# values; in colour modes 0, 3, 4, 5 and 6 the animation overwrites them with
+# 0, 0, 7, 7, 0, 15 first.
+[kick_scene]
+address = 0x4CA6
+type = "int16"
+columns = ["ground_row", "sky", "stands", "post", "bar", "field", "ball"]
+rows = [
+  [    22,      1,      5,      6,      6,      2,      4],
+]

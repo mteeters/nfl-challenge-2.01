@@ -1,0 +1,333 @@
+# Tables of the play engine (step 3.6): resolve_play and its helpers (root 046C), the
+# kicking game (overlay 7) and round_d. Moved out of dgroup.txt by
+# analysis/tools/move_tables.py; their bytes there are "--". Format: see
+# nflchallenge/tables.py. Thresholds are out of 10000 (rand10000() gives 1..10000).
+# Every value must give back the original's bytes: tests/test_memory.py checks the
+# assembled data against the original's SHA-256.
+
+# penalty_check_scrimmage (046C:04F4), runs and passes: the first row whose threshold
+# is above rand10000() gives the penalty code (the penalty table at DS:4703).
+[pen_scrimmage]
+address = 0x3D2C
+type = "int16"
+columns = ["threshold", "code"]
+rows = [
+  [  9780,      0],       # none
+  [  9825,     20],       # Illegal Motion -5
+  [  9831,     21],       # Illegal Formation -5
+  [  9845,     22],       # Illegal Procedure -5
+  [  9884,     23],       # False Start -5
+  [  9894,     24],       # Offsides -5
+  [  9907,     43],       # Encroachment +5
+  [ 10001,     44],       # Offsides +5
+]
+
+# penalty_check_kickoff (046C:0551): kickoffs, onside and squib kicks.
+[pen_kickoff]
+address = 0x3D4C
+type = "int16"
+columns = ["threshold", "code"]
+rows = [
+  [  9749,      0],       # none
+  [ 10001,     58],       # Kick Out of Bounds -5
+  [     0,      0],       # none
+]
+
+# run_play (046C:06F2) after the run. spot: 0 = the previous spot, 1 = the end of the
+# run, 2 = random_n(3) + 4 yards.
+[pen_run]
+address = 0x3D58
+type = "int16"
+columns = ["threshold", "code", "spot"]
+rows = [
+  [  9696,      0,      0], # none
+  [  9900,     11,      0], # Holding -10
+  [  9936,     32,      1], # Face Mask 1 +5
+  [  9958,     12,      2], # Clipping -15
+  [  9965,     13,      2], # Illegal Block -15
+  [  9972,     17,      0], # Illegal Use of Hands -10
+  [  9979,     33,      1], # Face Mask 2 +15
+  [  9986,     34,      1], # Personal Foul +15
+  [  9993,     35,      1], # Unsportsmanlike Conduct +15
+  [ 10000,     36,      1], # Unnecessary Roughness +15
+  [ 10001,     91,      0], # Illegal Block & Face Mask 1 +0
+]
+
+# pass_play: a route or coverage zone (0-21) becomes this zone inside the 15.
+[zone_inside_15]
+address = 0x3D9A
+type = "int16"
+columns = ["zone"]
+values = [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       0,
+       2,
+       3,
+       5,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      -1,
+       1,
+      15,
+       4,
+]
+
+# pass_play: the level of each zone (0 line .. 4 deep).
+[zone_level]
+address = 0x3DC6
+type = "int16"
+columns = ["level"]
+values = [
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       3,
+       3,
+       3,
+       3,
+       0,
+       0,
+       0,
+       2,
+       2,
+       2,
+       2,
+       2,
+      -1,
+       4,
+       4,
+       4,
+]
+
+# pass_play: the lateral position of each zone (0 and 100 are the sidelines).
+[zone_lateral]
+address = 0x3DF2
+type = "int16"
+columns = ["lateral"]
+values = [
+       0,
+      20,
+      40,
+      60,
+      80,
+     100,
+       0,
+      40,
+      60,
+     100,
+       0,
+      50,
+     100,
+      10,
+      30,
+      50,
+      70,
+      90,
+      -1,
+       0,
+      50,
+     100,
+]
+
+# pass_play (046C:19BC) after the pass. spot: 0 = the previous spot, else the
+# end of the play for a completion or a sack (another result cancels the penalty).
+[pen_pass]
+address = 0x3E1E
+type = "int16"
+columns = ["threshold", "code", "spot"]
+rows = [
+  [  9454,      0,      0], # none
+  [  9664,     11,      0], # Holding -10
+  [  9754,     31,      0], # Defensive Holding +5
+  [  9808,     15,      0], # Offensive Pass Interference -10
+  [  9856,     37,      0], # Roughing the Passer +15
+  [  9880,     16,      0], # Ineligible Receiver -10
+  [  9904,     34,      1], # Personal Foul +15
+  [  9928,     38,      0], # Illegal Contact +5
+  [  9940,     14,      0], # Personal Foul -15
+  [  9952,     35,      1], # Unsportsmanlike Conduct +15
+  [  9964,     39,      0], # Illegal Chuck +5
+  [  9970,     12,      0], # Clipping -15
+  [  9976,     13,      0], # Illegal Block -15
+  [  9982,     32,      1], # Face Mask 1 +5
+  [  9988,     33,      1], # Face Mask 2 +15
+  [  9994,     36,      1], # Unnecessary Roughness +15
+  [ 10000,     40,      0], # Illegal Hands in Face +15
+  [ 10001,     91,      0], # Illegal Block & Face Mask 1 +0
+]
+
+# pass_play in the hurry-up offense: these thresholds replace pen_pass's (same codes).
+[pen_pass_hurry]
+address = 0x3E8A
+type = "int16"
+columns = ["threshold"]
+values = [
+    9392,
+    9644,
+    9734,
+    9799,
+    9847,
+    9876,
+    9900,
+    9924,
+    9938,
+    9950,
+    9962,
+    9969,
+    9976,
+    9982,
+    9988,
+    9994,
+   10000,
+   10001,
+]
+
+# the play engine's floating-point constants (root 046C), in address order.
+[play_constants]
+address = 0x3EAE
+type = "double"
+columns = ["value"]
+values = [
+  0.0,                    # 3EAE run_play
+  0.0,                    # 3EB6 run_play (total)
+  0.0,                    # 3EBE run_play (share)
+  10.0,                   # 3EC6 run_play (share)
+  0.0,                    # 3ECE run_play (oadj)
+  0.0,                    # 3ED6 run_play (dadj)
+  10.0,                   # 3EDE run_play (diff)
+  0.009999999999999998,   # 3EE6 run_play (oadj)
+  0.009999999999999998,   # 3EEE run_play (dadj)
+  0.09999999999999998,    # 3EF6 run_play (m)
+  0.0,                    # 3EFE run_play
+  1.16,                   # 3F06 run_play (m)
+  0.0,                    # 3F0E run_play
+  0.0,                    # 3F16 run_play (m)
+  -50.0,                  # 3F1E run_play
+  -50.0,                  # 3F26 run_play (m)
+  0.03,                   # 3F2E run_play (blocking)
+  5.0,                    # 3F36 run_play (power)
+  3.9879999999999995,     # 3F3E run_play (e)
+  5.416999999999998,      # 3F46 run_play (e)
+  3.0,                    # 3F4E run_play (burst)
+  0.0,                    # 3F56 run_play
+  5.0,                    # 3F5E run_play (gain)
+  19.0,                   # 3F66 run_play
+  1.5,                    # 3F6E run_play (gain)
+  0.0,                    # 3F76 run_play (blocking)
+  0.0,                    # 3F7E run_play (power)
+  0.0,                    # 3F86 run_play (burst)
+  0.0,                    # 3F8E run_play
+  5.0,                    # 3F96 run_play (gain)
+  2.0,                    # 3F9E run_play (gain)
+  0.32999999999999996,    # 3FA6 run_play (blocking)
+  0.0,                    # 3FAE run_play (power)
+  0.0,                    # 3FB6 run_play (burst)
+  0.0,                    # 3FBE run_play
+  0.0,                    # 3FC6 run_play (gain)
+  1.0,                    # 3FCE run_play (gain)
+  2.0,                    # 3FD6 run_play (gain)
+  0.0,                    # 3FDE pass_play
+  0.0,                    # 3FE6 pass_play
+  -1.0,                   # 3FEE pass_play
+  0.7999999999999998,     # 3FF6 pass_play (o)
+  0.0,                    # 3FFE pass_play (oadj)
+  0.0,                    # 4006 pass_play (dadj)
+  10.0,                   # 400E pass_play (diff)
+  0.009999999999999998,   # 4016 pass_play (oadj)
+  0.009999999999999998,   # 401E pass_play (dadj)
+  -26.0,                  # 4026 pass_play (floor)
+  -40.0,                  # 402E pass_play (floor)
+  0.5,                    # 4036 pass_play (t)
+  0.7999999999999998,     # 403E pass_play (o)
+  -26.0,                  # 4046 pass_play (floor)
+  -40.0,                  # 404E pass_play (floor)
+  0.5,                    # 4056 pass_play (extra)
+  0.8999999999999999,     # 405E pass_play (skill)
+  0.95,                   # 4066 pass_play (skill)
+  0.7999999999999998,     # 406E pass_play (skill)
+  -999.0,                 # 4076 _cover_deep
+  0.12139999999999998,    # 407E pass_attempt
+  0.7607999999999999,     # 4086 pass_attempt
+  0.22849999999999998,    # 408E pass_attempt
+  0.6866,                 # 4096 pass_attempt
+  0.0,                    # 409E pass_attempt (sum_)
+  99.0,                   # 40A6 pass_attempt
+  99.0,                   # 40AE pass_attempt (o)
+  -30.0,                  # 40B6 pass_attempt
+  -30.0,                  # 40BE pass_attempt (o)
+  23.0,                   # 40C6 pass_attempt (o)
+  51.0,                   # 40CE pass_attempt
+  51.0,                   # 40D6 pass_attempt (o)
+  0.0,                    # 40DE pass_attempt
+  30.0,                   # 40E6 pass_attempt (cap)
+  10.0,                   # 40EE pass_attempt (sum_)
+]
+
+# qb_scramble's two constants (between them and play_constants: DS:40F6, a far
+# pointer to rand10000 that dump_off reads instead of calling it; it stays in dgroup.txt).
+[play_constants_2]
+address = 0x40FA
+type = "double"
+columns = ["value"]
+values = [
+  0.0,                    # 40FA qb_scramble (bonus)
+  1.5,                    # 4102 qb_scramble (bonus)
+]
+
+# round_d (130A:0204): 0.0, +0.5, -0.5.
+[round_constants]
+address = 0x44FA
+type = "double"
+columns = ["value"]
+values = [
+  0.0,                    # 44FA round_d (zero)
+  0.5,                    # 4502 round_d (+0.5)
+  -0.5,                   # 450A round_d (-0.5)
+]
+
+# the kicking game's floating-point constants (overlay 7, 1C22), in address order.
+[kick_constants]
+address = 0x4907
+type = "double"
+columns = ["value"]
+values = [
+  0.0,                    # 4907 punt (initial value of the adjustment; overwritten before use)
+  3.0,                    # 490F punt (adj)
+  0.0,                    # 4917 punt_return (initial value of the blocking term; overwritten before use)
+  0.625,                  # 491F punt_return (skill)
+  50.0,                   # 4927 punt_return (blocking divisor)
+  2.0,                    # 492F punt_return (blocking upper limit)
+  2.0,                    # 4937 punt_return (blocking value above it)
+  -2.0,                   # 493F punt_return (blocking lower limit)
+  -2.0,                   # 4947 punt_return (blocking value below it)
+  0.7,                    # 494F coffin_punt (n)
+  100.0,                  # 4957 field_goal (blocked)
+  10000.0,                # 495F field_goal (blocked)
+  10000.0,                # 4967 field_goal (blocked)
+  1.0,                    # 496F field_goal (blocked)
+  0.45999999999999996,    # 4977 kickoff (t)
+  0.625,                  # 497F kickoff_return (skill)
+  10.0,                   # 4987 kickoff_return
+  10.0,                   # 498F kickoff_return (s0)
+  10.0,                   # 4997 kickoff_return (s0)
+  50.0,                   # 499F kickoff_return (blocking divisor)
+  2.0,                    # 49A7 kickoff_return (blocking upper limit)
+  2.0,                    # 49AF kickoff_return (blocking value above it)
+  -2.0,                   # 49B7 kickoff_return (blocking lower limit)
+  -2.0,                   # 49BF kickoff_return (blocking value below it)
+  0.6699999999999999,     # 49C7 squib_return
+]

@@ -1,0 +1,99 @@
+# Tables of the computer coaches (step 3.9): the category lists of the offense and the
+# defense, the row chosen by style, distance and down, and the distance classes. Moved out
+# of dgroup.txt by analysis/tools/move_tables.py; their bytes there are "--". Format: see
+# nflchallenge/tables.py.
+# Every value must give back the original's bytes: tests/test_memory.py checks the
+# assembled data against the original's SHA-256.
+
+# The computer offense's category lists (0FAC:03ED): coach_pick_play draws one
+# category of the chosen list, weighted by DS:689D (-1 = none). A 4 (a long pass)
+# is left out inside the 10, categories 8 and up when the style does not pass.
+[offense_lists]
+address = 0x421F
+type = "int8"
+columns = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]
+rows = [
+  [  6,   6,   6,   7,   7,   7,   0,   0,  -1,  -1],
+  [  0,   0,   0,   1,   1,   2,   5,   3,   4,  -1],
+  [  1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1,  -1],
+  [  1,   1,   1,   5,   3,   9,  -1,  -1,  -1,  -1],
+  [  1,   1,   2,   5,   3,   8,   9,  -1,  -1,  -1],
+  [  1,   1,   5,   3,   4,   9,  10,  -1,  -1,  -1],
+  [  1,   1,   2,   5,   3,   4,   8,   9,  10,  -1],
+  [  1,   2,   5,   3,   4,   8,   9,  10,  -1,  -1],
+  [  5,   3,   3,   9,   9,   4,  10,  -1,  -1,  -1],
+  [  5,   3,   9,   4,   4,  -1,  -1,  -1,  -1,  -1],
+]
+
+# Which offense_lists row, by style (rows 0-3 style 0, 4-7 style 1, 8-11 style 2)
+# and distance class (one row per class: short, medium, long, very long; see
+# distance_limits), per down (4th down counts as 3rd). In clock mode 3 (hurry) the
+# offense takes list 9 instead (list 0 on a short 3rd or 4th down).
+[offense_list_choice]
+address = 0x4283
+type = "uint8"
+columns = ["down1", "down2", "down3"]
+rows = [
+  [  6,   1,   0],
+  [  2,   5,   3],
+  [  3,   7,   8],
+  [  6,   8,   9],
+  [  8,   1,   0],
+  [  4,   7,   6],
+  [  7,   8,   8],
+  [  6,   8,   9],
+  [  6,   1,   0],
+  [  4,   4,   4],
+  [  6,   7,   8],
+  [  6,   8,   9],
+]
+
+# The computer defense's category lists (0FAC:0DB7), as offense_lists.
+[defense_lists]
+address = 0x42A7
+type = "int8"
+columns = ["c0", "c1", "c2", "c3"]
+rows = [
+  [ 11,  12,  -1,  -1],
+  [ 12,  13,  14,  -1],
+  [ 12,  14,  -1,  -1],
+  [ 12,  15,  16,  -1],
+  [ 12,  16,  16,  18],
+  [ 13,  14,  -1,  -1],
+  [ 14,  17,  -1,  -1],
+  [ 15,  15,  16,  -1],
+  [ 16,  16,  16,  18],
+  [ 17,  17,  17,  18],
+]
+
+# Which defense_lists row, by style (rows 0-3 style 0, 4-7 style 1) and distance
+# class, per down. Instead, with the offense in clock mode 3 the defense takes list 8,
+# and on a short-yardage 2nd, 3rd or 4th down in style 1, list 0 two times in three
+# (0FAC:136B).
+[defense_list_choice]
+address = 0x42CF
+type = "uint8"
+columns = ["down1", "down2", "down3"]
+rows = [
+  [  1,   2,   0],
+  [  5,   5,   5],
+  [  6,   6,   6],
+  [  9,   9,   9],
+  [  4,   3,   0],
+  [  7,   7,   7],
+  [  8,   8,   8],
+  [  8,   8,   8],
+]
+
+# The distance class of the yards to gain (0FAC:000F), per down (1st, 2nd, 3rd and
+# 4th): under the first value short (0), under the second medium (1), under the
+# third long (2), else very long (3).
+[distance_limits]
+address = 0x42E7
+type = "uint8"
+columns = ["short", "medium", "long"]
+rows = [
+  [  6,  11,  16],
+  [  5,   8,  12],
+  [  3,   6,   9],
+]

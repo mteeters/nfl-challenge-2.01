@@ -1,0 +1,255 @@
+diff -ruN emu2/src/cpu.c emu2dbg/src/cpu.c
+--- emu2/src/cpu.c	2026-10-15 05:17:29.074908127 +0000
++++ emu2dbg/src/cpu.c	2026-10-15 05:17:34.391127084 +0000
+@@ -1,3 +1,4 @@
++#include <string.h>
+ #include <limits.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -56,6 +57,12 @@
+ static void SetMemAbsB(uint32_t addr, uint8_t val)
+ {
+     addr &= 0xFFFFF;
++    if(addr < 0x500 && memory[addr] != val && getenv("EMU2_IVTLOG"))
++    {
++        static unsigned char seen[0x500];
++        if(!seen[addr]++)
++            fprintf(stderr, "IVTW %05X <- %02X at %04X:%04X\n", addr, val, sregs[CS], ip);
++    }
+     if(det_vtext && addr >= 0xB8000 && addr < 0xB8FA0 && !(addr & 1) && memory[addr] != val)
+         det_vmem(addr - 0xB8000, val);
+     memory[addr] = val;
+@@ -1152,10 +1159,57 @@
+     SetModRMRMW(ModRM, PopWord());
+ }
+ 
++#include <stdlib.h>
++struct fc_ent { uint32_t lin; uint8_t sig[8]; uint16_t cs, ip; uint32_t n; uint16_t ccs, cip; uint8_t csig[4]; };
++static struct fc_ent *fc_tab; static unsigned fc_cap = 1 << 18;
++extern uint16_t det_load_seg;
++static void fc_dump(void)
++{
++    const char *fn = getenv("EMU2_FARCALLS");
++    FILE *f = fn ? fopen(fn, "w") : 0;
++    if(!f) return;
++    for(unsigned i = 0; i < fc_cap; i++)
++        if(fc_tab[i].n)
++        {
++            fprintf(f, "%04X:%04X %u ", (fc_tab[i].cs - det_load_seg) & 0xFFFF, fc_tab[i].ip, fc_tab[i].n);
++            for(int k = 0; k < 8; k++) fprintf(f, "%02x", fc_tab[i].sig[k]);
++            fprintf(f, " %04X:%04X ", (fc_tab[i].ccs - det_load_seg) & 0xFFFF, fc_tab[i].cip);
++            for(int k = 0; k < 4; k++) fprintf(f, "%02x", fc_tab[i].csig[k]);
++            fprintf(f, "\n");
++        }
++    fclose(f);
++}
++static void fc_note(uint16_t cs, uint16_t ipv, uint16_t ccs, uint16_t cip)
++{
++    if(!fc_tab)
++    {
++        if(!getenv("EMU2_FARCALLS")) { fc_cap = 0; }
++        if(!fc_cap) return;
++        fc_tab = calloc(fc_cap, sizeof(*fc_tab));
++        atexit(fc_dump);
++    }
++    if(!fc_cap) return;
++    uint32_t lin = (cs * 16 + ipv) & 0xFFFFF;
++    uint8_t sig[8];
++    for(int k = 0; k < 8; k++) sig[k] = memory[(lin + k) & 0xFFFFF];
++    uint32_t clin = (ccs * 16 + cip) & 0xFFFFF;
++    uint8_t csig[4];
++    for(int k = 0; k < 4; k++) csig[k] = memory[(clin - 5 - 4 + k) & 0xFFFFF];   /* 4 bytes before the call insn */
++    uint32_t h = (lin * 2654435761u) ^ (clin * 40503u) ^ (sig[0] | sig[3] << 8 | sig[5] << 16 | sig[7] << 24) ^ (csig[0] << 3 | csig[3] << 17);
++    for(unsigned i = h % fc_cap;; i = (i + 1) % fc_cap)
++    {
++        struct fc_ent *e = &fc_tab[i];
++        if(!e->n) { e->lin = lin; memcpy(e->sig, sig, 8); e->cs = cs; e->ip = ipv; e->n = 1;
++                    e->ccs = ccs; e->cip = cip; memcpy(e->csig, csig, 4); return; }
++        if(e->lin == lin && e->cs == cs && !memcmp(e->sig, sig, 8) && e->ccs == ccs && e->cip == cip && !memcmp(e->csig, csig, 4)) { e->n++; return; }
++    }
++}
++
+ static void i_call_far(void)
+ {
+     uint16_t tgt_ip = FETCH_W();
+     uint16_t tgt_cs = FETCH_W();
++    fc_note(tgt_cs, tgt_ip, sregs[CS], ip);
+ 
+     PushWord(sregs[CS]);
+     PushWord(ip);
+diff -ruN emu2/src/det.c emu2dbg/src/det.c
+--- emu2/src/det.c	2026-10-15 05:17:29.074931664 +0000
++++ emu2dbg/src/det.c	2026-10-16 20:55:02.204473855 +0000
+@@ -32,6 +32,7 @@
+  *   EMU2_TRACE_MEM=<seg:off>  dword logged at each breakpoint hit, e.g. 2BE6:B2D0
+  */
+ #include "det.h"
++#include "cpu.h"
+ #include "emu.h"
+ #include "dbg.h"
+ #include <stdio.h>
+@@ -112,7 +113,7 @@
+ static unsigned call_seg, call_off_unused, call_lin_unused;
+ static long call_max = 2000000, call_n;
+ static unsigned prev_cs;
+-static struct { unsigned rcs, rip, ip, sp; } cstk[64];
++static struct { unsigned rcs, rip, ip, sp, plin; } cstk[64];
+ static int ncstk;
+ 
+ static void calllog_hook(uint16_t cs, uint16_t ip)
+@@ -133,6 +134,15 @@
+             fprintf(calllog, "E %04X %04X:%04X %04X", ip, (rcs - det_load_seg) & 0xFFFF, rip, sp);
+             for(int k = 4; k < 36; k++)
+                 fprintf(calllog, "%s%02X", (k % 2 == 0) ? " " : "", memory[(a + k) & 0xFFFFF]);
++            /* float load / store: also log the 4 bytes the far pointer argument points to */
++            cstk[ncstk - 1].plin = ((memory[(a + 6) & 0xFFFFF] | memory[(a + 7) & 0xFFFFF] << 8) * 16 +
++                                    (memory[(a + 4) & 0xFFFFF] | memory[(a + 5) & 0xFFFFF] << 8)) & 0xFFFFF;
++            if(getenv("EMU2_CALLLOG_PTR") && (ip == 0x0648 || ip == 0x068E))
++            {
++                fprintf(calllog, " P");
++                for(int k = 0; k < 4; k++)
++                    fprintf(calllog, "%02X", memory[(cstk[ncstk - 1].plin + k) & 0xFFFFF]);
++            }
+             fputc('\n', calllog);
+             call_n++;
+         }
+@@ -145,6 +155,12 @@
+                 (int)(short)(sp - cstk[ncstk].sp - 4), cpuGetAX(), cpuGetBX(), cpuGetCX(), cpuGetDX());
+         for(int k = 0; k < 24; k++)
+             fprintf(calllog, "%s%02X", (k % 2 == 0) ? " " : "", memory[(a + k) & 0xFFFFF]);
++        if(getenv("EMU2_CALLLOG_PTR") && (cstk[ncstk].ip == 0x0648 || cstk[ncstk].ip == 0x068E))
++        {
++            fprintf(calllog, " P");
++            for(int k = 0; k < 4; k++)
++                fprintf(calllog, "%02X", memory[(cstk[ncstk].plin + k) & 0xFFFFF]);
++        }
+         fputc('\n', calllog);
+     }
+     prev_cs = cs;
+@@ -271,8 +287,114 @@
+         det_us += us;
+ }
+ 
++static unsigned dumpat_lin[32], ndumpat = 0, dumpat_n = 0, dumpat_max = 100000;
++static int dumpat_init = 0;
++static void dumpat_hook(uint16_t cs, uint16_t ip)
++{
++    if(!dumpat_init)
++    {
++        dumpat_init = 1;
++        const char *e = getenv("EMU2_DUMP_AT");
++        if(e)
++        {
++            char buf[1024]; strncpy(buf, e, 1023); buf[1023] = 0;
++            for(char *sv = 0, *t = strtok_r(buf, ",", &sv); t && ndumpat < 32; t = strtok_r(0, ",", &sv))
++            {
++                unsigned sg, of; int rel = (*t == '+');
++                if(sscanf(t + rel, "%x:%x", &sg, &of) == 2)
++                    dumpat_lin[ndumpat++] = ((sg + (rel ? det_load_seg : 0)) * 16 + of) & 0xFFFFF;
++            }
++        }
++        if(getenv("EMU2_DUMP_AT_MAX")) dumpat_max = atoi(getenv("EMU2_DUMP_AT_MAX"));
++    }
++    if(!ndumpat) return;
++    unsigned lin = (cs * 16 + ip) & 0xFFFFF;
++    for(unsigned k = 0; k < ndumpat; k++)
++        if(lin == dumpat_lin[k] && dumpat_n < dumpat_max)
++        {
++            char fn[512];
++            snprintf(fn, sizeof(fn), "%s.%05u.%u", getenv("EMU2_DUMP_PREFIX") ? getenv("EMU2_DUMP_PREFIX") : "dump", ++dumpat_n, k);
++            FILE *df = fopen(fn, "wb");
++            /* EMU2_DUMP_FULL=1: all memory from the load image to 1 MB, so far pointers
++               can be followed (file offset = 8 + EXE-relative linear address), after an
++               8-byte header: load segment, SS, SP, DS (little-endian words) */
++            if(df && getenv("EMU2_DUMP_FULL"))
++            {
++                unsigned base = det_load_seg * 16;
++                unsigned hdr[4] = { det_load_seg, cpuGetSS(), cpuGetSP(), cpuGetDS() };
++                for(int h = 0; h < 4; h++) { fputc(hdr[h] & 0xFF, df); fputc(hdr[h] >> 8, df); }
++                fwrite(memory + base, 1, 0x100000 - base, df); fclose(df);
++            }
++            else if(df) { fwrite(memory + (det_load_seg + 0x23D6) * 16, 1, 0x10000, df); fclose(df); }
++            /* EMU2_DUMP_AT_EXIT=k: stop the program after the dump at address number k */
++            if(getenv("EMU2_DUMP_AT_EXIT") && (unsigned)atoi(getenv("EMU2_DUMP_AT_EXIT")) == k)
++                exit(0);
++        }
++}
++
++/* EMU2_MEMTRACE=file: a record each time execution reaches one of the addresses in
++ * EMU2_MEMTRACE_AT (+seg:off,... up to 32): byte 'M', the address number, the registers
++ * CS IP AX BX CX DX SI DI BP SP SS DS ES (EXE-relative CS / SS / DS / ES: load segment
++ * taken off) and the load segment (14 words), EMU2_MEMTRACE_STACK bytes (default 64) from SS:SP, then the DS ranges of
++ * EMU2_MEMTRACE_DS ("5E39-66D4,B2D0-B2D3": inclusive, hex; default none), in that order.
++ * EMU2_MEMTRACE_MAX: stop recording after that many records. With EMU2_MSGLOG, each record
++ * also writes the line "M|<record number>" to the message log. */
++static FILE *mt_file;
++static int mt_init;
++static unsigned mt_lin[32], mt_n, mt_stack = 64, mt_nr, mt_r0[32], mt_r1[32];
++static long mt_count, mt_max = 2000000000;
++static void memtrace_hook(uint16_t cs, uint16_t ip)
++{
++    if(!mt_init)
++    {
++        mt_init = 1;
++        const char *f = getenv("EMU2_MEMTRACE"), *e = getenv("EMU2_MEMTRACE_AT");
++        if(!f || !e) return;
++        char buf[1024]; strncpy(buf, e, 1023); buf[1023] = 0;
++        for(char *sv = 0, *t = strtok_r(buf, ",", &sv); t && mt_n < 32; t = strtok_r(0, ",", &sv))
++        {
++            unsigned sg, of; int rel = (*t == '+');
++            if(sscanf(t + rel, "%x:%x", &sg, &of) == 2)
++                mt_lin[mt_n++] = ((sg + (rel ? det_load_seg : 0)) * 16 + of) & 0xFFFFF;
++        }
++        if(getenv("EMU2_MEMTRACE_STACK")) mt_stack = atoi(getenv("EMU2_MEMTRACE_STACK"));
++        if(getenv("EMU2_MEMTRACE_MAX")) mt_max = atol(getenv("EMU2_MEMTRACE_MAX"));
++        if(getenv("EMU2_MEMTRACE_DS"))
++        {
++            strncpy(buf, getenv("EMU2_MEMTRACE_DS"), 1023); buf[1023] = 0;
++            for(char *sv = 0, *t = strtok_r(buf, ",", &sv); t && mt_nr < 32; t = strtok_r(0, ",", &sv))
++                if(sscanf(t, "%x-%x", &mt_r0[mt_nr], &mt_r1[mt_nr]) == 2)
++                    mt_nr++;
++        }
++        mt_file = fopen(f, "wb");
++    }
++    if(!mt_file || mt_count >= mt_max) return;
++    unsigned lin = (cs * 16 + ip) & 0xFFFFF;
++    for(unsigned k = 0; k < mt_n; k++)
++        if(lin == mt_lin[k])
++        {
++            unsigned r[14] = { cs - det_load_seg, ip, cpuGetAX(), cpuGetBX(), cpuGetCX(), cpuGetDX(),
++                               cpuGetSI(), cpuGetDI(), cpuGetBP(), cpuGetSP(), cpuGetSS() - det_load_seg,
++                               cpuGetDS() - det_load_seg, cpuGetES() - det_load_seg, det_load_seg };
++            fputc('M', mt_file); fputc(k, mt_file);
++            for(int i = 0; i < 14; i++) { fputc(r[i] & 0xFF, mt_file); fputc((r[i] >> 8) & 0xFF, mt_file); }
++            unsigned sa = cpuGetSS() * 16;
++            for(unsigned i = 0; i < mt_stack; i++)
++                fputc(memory[(sa + ((cpuGetSP() + i) & 0xFFFF)) & 0xFFFFF], mt_file);
++            unsigned da = (det_load_seg + 0x23D6) * 16;
++            for(unsigned j = 0; j < mt_nr; j++)
++                fwrite(memory + da + mt_r0[j], 1, mt_r1[j] - mt_r0[j] + 1, mt_file);
++            mt_count++;
++            /* with EMU2_MSGLOG: a marker line "M|<record number>" in the message log, so the
++             * text printed between two records can be found */
++            if(msglog)
++                fprintf(msglog, "M|%ld\n", mt_count - 1);
++        }
++}
++
+ void det_instruction(uint16_t cs, uint16_t ip)
+ {
++    if(det_load_seg) { dumpat_hook(cs, ip); memtrace_hook(cs, ip); }
+     if(++ins_count >= ins_per_ms)
+     {
+         ins_count = 0;
+diff -ruN emu2/src/dos.c emu2dbg/src/dos.c
+--- emu2/src/dos.c	2026-10-15 05:17:29.074943636 +0000
++++ emu2dbg/src/dos.c	2026-10-15 05:17:34.392082733 +0000
+@@ -1463,6 +1463,8 @@
+         dos_seq_to_rand_fcb(get_fcb());
+         break;
+     case 0x25: // set interrupt vector
++        if(getenv("EMU2_IVTLOG"))
++            fprintf(stderr, "SETVEC %02X -> %04X:%04X\n", ax & 0xFF, cpuGetDS(), cpuGetDX());
+         put16(4 * (ax & 0xFF), cpuGetDX());
+         put16(4 * (ax & 0xFF) + 2, cpuGetDS());
+         // If the application installed a keyboard interrupt handler, we should

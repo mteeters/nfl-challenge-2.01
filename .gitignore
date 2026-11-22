@@ -1,0 +1,15 @@
+# the original game is not part of the repository
+/game
+*.EXE
+*.exe
+# oracle build and run output
+/oracle/build/
+/runs/
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/

@@ -1,0 +1,198 @@
+# Tables of the roster screen and the injuries (step 3.8): position names, depth-chart
+# labels and entries, the injury window's lines. Moved out of dgroup.txt by
+# analysis/tools/move_tables.py; their bytes there are "--". Format: see
+# nflchallenge/tables.py; a farptr value is the data segment offset of the text it
+# points to (shown in the comment), which stays in dgroup.txt.
+# Every value must give back the original's bytes: tests/test_memory.py checks the
+# assembled data against the original's SHA-256.
+
+# The 11 position codes of a player (team files, play-by-play, roster screen):
+# 0 OL, 1 C, 2 TE, 3 WR, 4 RB, 5 QB, 6 DL, 7 LB, 8 DB, 9 P, 10 K.
+[position_names]
+address = 0x4300
+type = "farptr"
+columns = ["name"]
+values = [
+  0x090C,                 # 'OL'
+  0x090F,                 # 'C'
+  0x0911,                 # 'TE'
+  0x0914,                 # 'WR'
+  0x0917,                 # 'RB'
+  0x091A,                 # 'QB'
+  0x091D,                 # 'DL'
+  0x0920,                 # 'LB'
+  0x0923,                 # 'DB'
+  0x0926,                 # 'P'
+  0x0928,                 # 'K'
+]
+
+# For each depth-chart entry 0-33 the position code of the players who fill it
+# (1A6D:1B30, the roster screen's list of candidates); entries 32-33 (returners) and
+# 99 (special teams only) are handled in the code.
+[depth_position]
+address = 0x435C
+type = "int16"
+columns = ["position"]
+values = [
+       0,
+       0,
+       1,
+       0,
+       0,
+       2,
+       3,
+       3,
+       4,
+       4,
+       5,
+       2,
+       2,
+       3,
+       6,
+       6,
+       6,
+       6,
+       7,
+       7,
+       7,
+       7,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       6,
+       7,
+       9,
+      10,
+       8,
+       8,
+]
+
+# The labels of the depth chart (roster screen), in the order of depth_label_entry.
+[depth_labels]
+address = 0x43A0
+type = "farptr"
+columns = ["label"]
+values = [
+  0x092A,                 # 'LT'
+  0x092D,                 # 'LG'
+  0x0930,                 # 'C'
+  0x0932,                 # 'RG'
+  0x0935,                 # 'RT'
+  0x0938,                 # 'TE'
+  0x093B,                 # 'SE'
+  0x093E,                 # 'FL'
+  0x0941,                 # 'FB'
+  0x0944,                 # 'HB'
+  0x0947,                 # 'QB'
+  0x094A,                 # 'TE2'
+  0x094E,                 # 'TE3'
+  0x0952,                 # 'WR3'
+  0x0956,                 # 'RE'
+  0x0959,                 # 'RDT'
+  0x095D,                 # 'LDT'
+  0x0961,                 # 'LE'
+  0x0964,                 # 'ROLB'
+  0x0969,                 # 'RILB'
+  0x096E,                 # 'LILB'
+  0x0973,                 # 'LOLB'
+  0x0978,                 # 'R/NT'
+  0x097D,                 # 'L/NT'
+  0x0982,                 # 'RMLB'
+  0x0987,                 # 'LMLB'
+  0x098C,                 # 'RCB'
+  0x0990,                 # 'LCB'
+  0x0994,                 # 'SS'
+  0x0997,                 # 'FS'
+  0x099A,                 # '5c'
+  0x099D,                 # '10c'
+  0x09A1,                 # 'P'
+  0x09A3,                 # 'K'
+  0x09A5,                 # 'PR'
+  0x09A8,                 # 'KR'
+  0x09AB,                 # 'AR'
+]
+
+# For each label of depth_labels the depth-chart entry it names (115C:0825 takes the
+# first label of an entry).
+[depth_label_entry]
+address = 0x4434
+type = "int16"
+columns = ["entry"]
+values = [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      15,
+      16,
+      19,
+      20,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      30,
+      31,
+      32,
+      33,
+      32,
+]
+
+# Labels of entries shared by two places (115C:087F): the nose tackle (right, left),
+# the middle linebacker (right, left), the second returner.
+[depth_labels_shared]
+address = 0x447E
+type = "farptr"
+columns = ["label"]
+values = [
+  0x09AE,                 # 'R/NT'
+  0x09B3,                 # 'L/NT'
+  0x09B8,                 # 'RMLB'
+  0x09BD,                 # 'LMLB'
+  0x09C2,                 # 'AR'
+]
+
+# The injury window's lines (1A6D:4B3C, 4681): the kind (serious, moderate, minor,
+# shaken; ready), the second word (injury; up; to play) and the length.
+[injury_lines]
+address = 0x4546
+type = "farptr"
+columns = ["text"]
+values = [
+  0x0C32,                 # 'SERIOUS'
+  0x0C3A,                 # 'MODERATE'
+  0x0C43,                 # 'MINOR '
+  0x0C4A,                 # 'SHAKEN'
+  0x0C51,                 # ' READY '
+  0x0C59,                 # 'INJURY'
+  0x0C60,                 # '  UP  '
+  0x0C67,                 # 'TO PLAY'
+  0x0C6F,                 # 'Out of the game.'
+  0x0C80,                 # 'Out rest of the half.'
+  0x0C96,                 # 'Out 6 to 10 minutes.'
+  0x0CAB,                 # 'Out 1 to 5 minutes.'
+  0x0CBF,                 # 'Now available.'
+]

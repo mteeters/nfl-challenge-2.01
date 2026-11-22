@@ -1,0 +1,902 @@
+diff --git a/GNUmakefile b/GNUmakefile
+index 290e5b0..b2da0ee 100644
+--- a/GNUmakefile
++++ b/GNUmakefile
+@@ -19,6 +19,7 @@ OBJS=\
+  timer.o\
+  utils.o\
+  video.o\
++ det.o\
+ 
+ .PHONY: all
+ all: emu2
+diff --git a/src/cpu.c b/src/cpu.c
+index c32757f..9b2d63b 100644
+--- a/src/cpu.c
++++ b/src/cpu.c
+@@ -7,6 +7,7 @@
+ #include "dbg.h"
+ #include "dis.h"
+ #include "emu.h"
++#include "det.h"
+ #include "env.h"
+ #include "os.h"
+ #include "utils.h"
+@@ -54,13 +55,16 @@ static uint16_t GetMemAbsW(uint32_t addr)
+ 
+ static void SetMemAbsB(uint32_t addr, uint8_t val)
+ {
+-    memory[0xFFFFF & addr] = val;
++    addr &= 0xFFFFF;
++    if(det_vtext && addr >= 0xB8000 && addr < 0xB8FA0 && !(addr & 1) && memory[addr] != val)
++        det_vmem(addr - 0xB8000, val);
++    memory[addr] = val;
+ }
+ 
+ static void SetMemAbsW(uint32_t addr, uint16_t x)
+ {
+-    memory[addr & 0xFFFFF] = x;
+-    memory[(addr + 1) & 0xFFFFF] = x >> 8;
++    SetMemAbsB(addr, x);
++    SetMemAbsB(addr + 1, x >> 8);
+ }
+ 
+ static void SetMemB(uint16_t seg, uint16_t off, uint8_t val)
+@@ -2613,6 +2617,8 @@ void execute(void)
+             }
+         }
+         handle_irq();
++        if(det_enabled)
++            det_instruction(sregs[CS], ip);
+         next_instruction();
+     }
+ }
+@@ -2620,6 +2626,11 @@ void execute(void)
+ // Sleeps and advances next CPU time slice
+ void cpu_usleep(int us)
+ {
++    if(det_enabled)
++    {
++        det_advance_us(us);
++        return;
++    }
+     usleep(us);
+     // Restart the clock after the sleep, recalculating next CPU sleep time
+     if(ins_per_ms)
+diff --git a/src/det.c b/src/det.c
+new file mode 100644
+index 0000000..83ab996
+--- /dev/null
++++ b/src/det.c
+@@ -0,0 +1,483 @@
++/* Deterministic, scripted execution mode for emu2 (NFL Challenge oracle).
++ *
++ * Environment:
++ *   EMU2_DET=1                enable
++ *   EMU2_SEED=<n>             value returned by INT 1Ah/AH=0 (BIOS tick count) = RNG seed
++ *   EMU2_INS_PER_MS=<n>       virtual CPU speed (default 2000 instructions per ms)
++ *   EMU2_QUERY_CLOCK_US=<n>   "query-driven" clock: time does NOT advance with executed
++ *                             instructions, only by <n> us each time the program reads the
++ *                             time (INT 21h/2Ch, INT 1Ah/00h).  Makes timing loops independent
++ *                             of emulated CPU speed (a model a Python port can reproduce).
++ *   EMU2_START=<unix secs>    virtual wall-clock start (default 627998400 = 1989-11-26 12:00 UTC)
++ *   EMU2_KEYS=<file>          key script: whitespace separated tokens:
++ *                               a single char, or ENTER ESC SPACE UP DOWN LEFT RIGHT PGUP PGDN
++ *                               HOME END F1..F10, or 0xNNNN (raw BIOS scan<<8|ascii)
++ *                               REPEAT:<n>:<token>  -> token repeated n times
++ *   EMU2_KEYS_END=exit|<token>  what to do when the script runs out (default exit)
++ *   EMU2_KEYS_END_MAX=<n>     max extra keys when KEYS_END is a token (then exit)
++ *   EMU2_SCREENLOG=<file>     append an 80x25 text dump each time a key is consumed + at exit
++ *   EMU2_WAIT_POLLS=<n>       consecutive kbhit polls with no clock read that count as
++ *                             "program is waiting for a key" (default 20000)
++ *   EMU2_CLOCK_AT=<+seg:off>  address of a program-internal clock routine; executing it
++ *                             counts as a clock read for key-wait detection (patched EXEs)
++ *   EMU2_STOP_FILE=<name>     with EMU2_STOP_AFTER=<n>: exit cleanly after the program has
++ *                             closed that file n times (e.g. STATS.LOG once per game)
++ *   EMU2_TEXTLOG=<file>       log of BIOS text output (INT 10h 02/06/07/09/0A/0E/13) in
++ *                             program order: raw material for the play-by-play
++ *   EMU2_MSG_AT=<+seg:off>    with EMU2_MSGLOG=<file>: at each call of a far function whose
++ *                             first argument is a far char* (the play-by-play output routine),
++ *                             log that string, with the RNG call count at that moment
++ *   EMU2_TRACE=<file>         trace file for breakpoints
++ *   EMU2_TRACE_AT=<seg:off>   breakpoint address (runtime CS:IP), e.g. 1D63:0124
++ *   EMU2_TRACE_MEM=<seg:off>  dword logged at each breakpoint hit, e.g. 2BE6:B2D0
++ */
++#include "det.h"
++#include "emu.h"
++#include "dbg.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <ctype.h>
++
++int det_enabled = 0;
++uint64_t det_us = 0;
++static uint64_t ins_count = 0, ins_per_ms = 2000, next_irq_us = 54925;
++static uint64_t start_epoch = 627998400ULL;
++static uint64_t query_clock_us = 0;
++static int seed_valid = 0;
++static uint32_t seed = 0;
++
++static int *keys = 0;
++static int nkeys = 0, keypos = 0;
++static int end_key = -1;
++static int end_max = 0, end_used = 0;
++static long polls = 0, wait_polls = 20000;
++static FILE *screenlog = 0, *trace = 0, *textlog = 0;
++int det_vtext = 0;
++static unsigned trace_lin = 0xFFFFFFFF, trace_mem = 0;
++static long trace_hits = 0;
++static const char *stop_file = 0; static int stop_after = 0, stop_count = 0;
++uint16_t det_load_seg = 0;             /* set by the EXE loader (first program) */
++static int trace_rel = 0, mem_rel = 0, rel_done = 0;
++static unsigned trace_seg, trace_off, mem_seg, mem_off;
++static unsigned clock_lin = 0xFFFFFFFF, clock_seg, clock_off; static int clock_rel = 0;
++#define MAXMSG 4
++static unsigned msg_lin[MAXMSG], msg_seg[MAXMSG], msg_off[MAXMSG]; static int msg_rel[MAXMSG], nmsg = 0;
++static FILE *msglog = 0;
++
++uint64_t det_epoch_us(void) { return start_epoch * 1000000ULL + det_us; }
++int det_seed_valid(void) { return seed_valid; }
++uint32_t det_seed(void) { return seed; }
++
++static int parse_key(const char *t)
++{
++    static const struct { const char *n; int v; } names[] = {
++        {"ENTER", 0x1C0D}, {"ESC", 0x011B}, {"SPACE", 0x3920}, {"UP", 0x4800},
++        {"DOWN", 0x5000}, {"LEFT", 0x4B00}, {"RIGHT", 0x4D00}, {"PGUP", 0x4900},
++        {"PGDN", 0x5100}, {"HOME", 0x4700}, {"END", 0x4F00}, {"TAB", 0x0F09},
++        {"BKSP", 0x0E08}, {"F1", 0x3B00}, {"F2", 0x3C00}, {"F3", 0x3D00}, {"F4", 0x3E00},
++        {"F5", 0x3F00}, {"F6", 0x4000}, {"F7", 0x4100}, {"F8", 0x4200}, {"F9", 0x4300},
++        {"F10", 0x4400}, {0, 0}};
++    for(int i = 0; names[i].n; i++)
++        if(!strcmp(t, names[i].n))
++            return names[i].v;
++    if(t[0] == '0' && (t[1] == 'x' || t[1] == 'X') && t[2])
++        return (int)strtol(t, 0, 16);
++    if(strlen(t) == 1)
++    {
++        static const char *rows[] = {"1234567890-=", "qwertyuiop[]", "asdfghjkl;'`", "zxcvbnm,./"};
++        static const int base[] = {0x02, 0x10, 0x1E, 0x2C};
++        int c = (unsigned char)t[0];
++        for(int r = 0; r < 4; r++)
++        {
++            const char *p = strchr(rows[r], tolower(c));
++            if(p && c)
++                return ((base[r] + (int)(p - rows[r])) << 8) | c;
++        }
++        return c;
++    }
++    fprintf(stderr, "emu2-det: bad key token '%s'\n", t);
++    exit(2);
++}
++
++static void add_key(int k)
++{
++    keys = realloc(keys, sizeof(int) * (nkeys + 1));
++    keys[nkeys++] = k;
++}
++
++/* EMU2_CALLLOG: log every far call into one segment (entry stack, exit stack + regs) */
++static FILE *calllog;
++static int call_rel;
++static unsigned call_seg, call_off_unused, call_lin_unused;
++static long call_max = 2000000, call_n;
++static unsigned prev_cs;
++static struct { unsigned rcs, rip, ip, sp; } cstk[64];
++static int ncstk;
++
++static void calllog_hook(uint16_t cs, uint16_t ip)
++{
++    unsigned seg = call_seg + (call_rel ? det_load_seg : 0);
++    unsigned ss = cpuGetSS(), sp = cpuGetSP();
++    if(cs == seg && prev_cs != seg && call_n < call_max)
++    {
++        unsigned a = ss * 16 + sp;
++        unsigned rip = memory[a] | (memory[a + 1] << 8);
++        unsigned rcs = memory[a + 2] | (memory[a + 3] << 8);
++        while(ncstk && cstk[ncstk - 1].sp <= sp)
++            ncstk--;    /* stale: that frame has been unwound */
++        if(rcs == prev_cs && ncstk < 64)
++        {
++            cstk[ncstk].rcs = rcs; cstk[ncstk].rip = rip; cstk[ncstk].ip = ip; cstk[ncstk].sp = sp;
++            ncstk++;
++            fprintf(calllog, "E %04X %04X:%04X %04X", ip, (rcs - det_load_seg) & 0xFFFF, rip, sp);
++            for(int k = 4; k < 36; k++)
++                fprintf(calllog, "%s%02X", (k % 2 == 0) ? " " : "", memory[(a + k) & 0xFFFFF]);
++            fputc('\n', calllog);
++            call_n++;
++        }
++    }
++    else if(ncstk && cs == cstk[ncstk - 1].rcs && ip == cstk[ncstk - 1].rip && prev_cs == seg)
++    {
++        ncstk--;
++        unsigned a = ss * 16 + sp;
++        fprintf(calllog, "X %04X %d AX=%04X BX=%04X CX=%04X DX=%04X", cstk[ncstk].ip,
++                (int)(short)(sp - cstk[ncstk].sp - 4), cpuGetAX(), cpuGetBX(), cpuGetCX(), cpuGetDX());
++        for(int k = 0; k < 24; k++)
++            fprintf(calllog, "%s%02X", (k % 2 == 0) ? " " : "", memory[(a + k) & 0xFFFFF]);
++        fputc('\n', calllog);
++    }
++    prev_cs = cs;
++}
++
++/* "SSSS:OOOO" absolute, or "+SSSS:OOOO" relative to the EXE load segment
++ * (i.e. the segment numbers as they appear in the EXE file / disassembly) */
++static unsigned parse_segoff2(const char *s, int *rel, unsigned *sg, unsigned *of)
++{
++    unsigned seg = 0, off = 0;
++    *rel = (*s == '+');
++    if(*rel)
++        s++;
++    if(sscanf(s, "%x:%x", &seg, &off) != 2)
++    {
++        fprintf(stderr, "emu2-det: bad address '%s'\n", s);
++        exit(2);
++    }
++    *sg = seg;
++    *of = off;
++    return seg * 16 + off;
++}
++static unsigned parse_segoff(const char *s)
++{
++    unsigned seg = 0, off = 0;
++    if(sscanf(s, "%x:%x", &seg, &off) != 2)
++    {
++        fprintf(stderr, "emu2-det: bad address '%s'\n", s);
++        exit(2);
++    }
++    return seg * 16 + off;
++}
++
++void det_init(void)
++{
++    const char *e = getenv("EMU2_DET");
++    if(!e || !*e || *e == '0')
++        return;
++    det_enabled = 1;
++    if((e = getenv("EMU2_SEED")))
++    {
++        seed = (uint32_t)strtoul(e, 0, 0);
++        seed_valid = 1;
++    }
++    if((e = getenv("EMU2_INS_PER_MS")))
++        ins_per_ms = strtoull(e, 0, 0);
++    if((e = getenv("EMU2_QUERY_CLOCK_US")))
++        query_clock_us = strtoull(e, 0, 0);
++    if((e = getenv("EMU2_START")))
++        start_epoch = strtoull(e, 0, 0);
++    if((e = getenv("EMU2_WAIT_POLLS")))
++        wait_polls = strtol(e, 0, 0);
++    if((e = getenv("EMU2_KEYS")))
++    {
++        FILE *f = fopen(e, "r");
++        if(!f)
++        {
++            fprintf(stderr, "emu2-det: can't open key script %s\n", e);
++            exit(2);
++        }
++        char tok[256];
++        while(fscanf(f, "%255s", tok) == 1)
++        {
++            if(!strncmp(tok, "REPEAT:", 7))
++            {
++                char *p = tok + 7;
++                int n = strtol(p, &p, 10);
++                if(*p == ':')
++                    p++;
++                int k = parse_key(p);
++                for(int i = 0; i < n; i++)
++                    add_key(k);
++            }
++            else
++                add_key(parse_key(tok));
++        }
++        fclose(f);
++    }
++    if((e = getenv("EMU2_KEYS_END")) && strcmp(e, "exit"))
++        end_key = parse_key(e);
++    if((e = getenv("EMU2_KEYS_END_MAX")))
++        end_max = strtol(e, 0, 0);
++    stop_file = getenv("EMU2_STOP_FILE");
++    if((e = getenv("EMU2_STOP_AFTER")))
++        stop_after = strtol(e, 0, 0);
++    if((e = getenv("EMU2_SCREENLOG")))
++        screenlog = fopen(e, "w");
++    if((e = getenv("EMU2_TEXTLOG")))
++    {
++        textlog = fopen(e, "w");
++        det_vtext = textlog != 0;
++    }
++    if((e = getenv("EMU2_TRACE")))
++        trace = fopen(e, "w");
++    if((e = getenv("EMU2_TRACE_AT")))
++        trace_lin = parse_segoff2(e, &trace_rel, &trace_seg, &trace_off);
++    if((e = getenv("EMU2_TRACE_MEM")))
++        trace_mem = parse_segoff2(e, &mem_rel, &mem_seg, &mem_off);
++    if((e = getenv("EMU2_CLOCK_AT")))
++        clock_lin = parse_segoff2(e, &clock_rel, &clock_seg, &clock_off);
++    if((e = getenv("EMU2_MSG_AT")))
++    {
++        /* comma separated list of +seg:off */
++        char buf[256];
++        strncpy(buf, e, 255);
++        buf[255] = 0;
++        for(char *t = strtok(buf, ","); t && nmsg < MAXMSG; t = strtok(0, ","), nmsg++)
++            msg_lin[nmsg] = parse_segoff2(t, &msg_rel[nmsg], &msg_seg[nmsg], &msg_off[nmsg]);
++    }
++    if((e = getenv("EMU2_MSGLOG")))
++        msglog = fopen(e, "w");
++    if((e = getenv("EMU2_CALLLOG")))
++        calllog = fopen(e, "w");
++    if((e = getenv("EMU2_CALLLOG_SEG")))
++        parse_segoff2(e, &call_rel, &call_seg, &call_off_unused);
++    if((e = getenv("EMU2_CALLLOG_MAX")))
++        call_max = strtol(e, 0, 0);
++    rel_done = !(trace_rel || mem_rel || clock_rel || nmsg);
++}
++
++void det_advance_us(uint64_t us)
++{
++    if(!query_clock_us)
++        det_us += us;
++}
++
++void det_instruction(uint16_t cs, uint16_t ip)
++{
++    if(++ins_count >= ins_per_ms)
++    {
++        ins_count = 0;
++        if(!query_clock_us)
++            det_us += 1000;
++        if(det_us >= next_irq_us)
++        {
++            next_irq_us += 54925;
++            exit_cpu = 1;   /* run emulator_update(): timer IRQ, BIOS clock */
++        }
++    }
++    if(!rel_done && det_load_seg)
++    {
++        if(trace_rel)
++            trace_lin = (trace_seg + det_load_seg) * 16 + trace_off;
++        if(mem_rel)
++            trace_mem = (mem_seg + det_load_seg) * 16 + mem_off;
++        if(clock_rel)
++            clock_lin = (clock_seg + det_load_seg) * 16 + clock_off;
++        for(int k = 0; k < nmsg; k++)
++            if(msg_rel[k])
++                msg_lin[k] = (msg_seg[k] + det_load_seg) * 16 + msg_off[k];
++        rel_done = 1;
++        if(trace)
++            fprintf(trace, "# load segment %04X, break at %05X, mem %05X\n", det_load_seg,
++                    trace_lin, trace_mem);
++    }
++    if(calllog && det_load_seg)
++        calllog_hook(cs, ip);
++    if(rel_done && (unsigned)(cs * 16 + ip) == clock_lin)
++        polls = 0;
++    int mk = -1;
++    if(msglog && rel_done)
++        for(int k = 0; k < nmsg; k++)
++            if((unsigned)(cs * 16 + ip) == msg_lin[k])
++                mk = k;
++    if(mk >= 0)
++    {
++        unsigned sp = cpuGetSS() * 16 + cpuGetSP();
++        unsigned rip = memory[sp] | (memory[sp + 1] << 8);
++        unsigned rcs = (memory[sp + 2] | (memory[sp + 3] << 8)) - (msg_rel[mk] ? det_load_seg : 0);
++        unsigned off = memory[sp + 4] | (memory[sp + 5] << 8);
++        unsigned seg = memory[sp + 6] | (memory[sp + 7] << 8);
++        unsigned a = (seg * 16 + off) & 0xFFFFF;
++        fprintf(msglog, "%ld|%d|%04X:%04X|", trace_hits, mk, rcs & 0xFFFF, rip);
++        for(int k = 0; k < 256 && memory[(a + k) & 0xFFFFF]; k++)
++        {
++            unsigned char c = memory[(a + k) & 0xFFFFF];
++            if(c == '|' || c == '\\' || c < 32 || c > 126)
++                fprintf(msglog, "\\x%02X", c);
++            else
++                fputc(c, msglog);
++        }
++        fputc('\n', msglog);
++    }
++    if(trace && rel_done && (unsigned)(cs * 16 + ip) == trace_lin)
++    {
++        /* far-call entry: [SS:SP] = return IP, CS ; caller's frame at BP */
++        unsigned sp = cpuGetSS() * 16 + cpuGetSP();
++        unsigned rip = memory[sp] | (memory[sp + 1] << 8);
++        unsigned rcs = memory[sp + 2] | (memory[sp + 3] << 8);
++        unsigned bp = cpuGetSS() * 16 + cpuGetBP();
++        unsigned cip = memory[bp + 2] | (memory[bp + 3] << 8);
++        unsigned ccs = memory[bp + 4] | (memory[bp + 5] << 8);
++        uint32_t v = 0;
++        if(trace_mem)
++            v = memory[trace_mem] | (memory[trace_mem + 1] << 8) |
++                (memory[trace_mem + 2] << 16) | ((uint32_t)memory[trace_mem + 3] << 24);
++        if(trace_rel)
++        {
++            /* report caller segments EXE-relative too */
++            rcs = (rcs - det_load_seg) & 0xFFFF;
++            ccs = (ccs - det_load_seg) & 0xFFFF;
++        }
++        fprintf(trace, "%ld %04X:%04X %04X:%04X %u\n", trace_hits++, rcs, rip, ccs, cip, v);
++    }
++}
++
++void det_time_query(void)
++{
++    polls = 0;
++    if(query_clock_us)
++        det_us += query_clock_us;
++}
++
++void det_screen_log(const char *why)
++{
++    if(!screenlog)
++        return;
++    fprintf(screenlog, "=== %s (t=%.3fs, key %d/%d)\n", why, det_us / 1e6, keypos, nkeys);
++    unsigned page = memory[0x462] & 7;
++    uint8_t *vm = memory + 0xB8000 + page * 0x1000;
++    for(int y = 0; y < 25; y++)
++    {
++        char line[81];
++        for(int x = 0; x < 80; x++)
++        {
++            uint8_t c = vm[(y * 80 + x) * 2];
++            line[x] = (c >= 32 && c < 127) ? c : (c == 0 ? ' ' : '.');
++        }
++        int n = 80;
++        while(n > 0 && line[n - 1] == ' ')
++            n--;
++        line[n] = 0;
++        fprintf(screenlog, "%s\n", line);
++    }
++    fflush(screenlog);
++}
++
++void det_file_closed(const char *dos_name)
++{
++    if(!stop_file || stop_after <= 0)
++        return;
++    const char *b = dos_name;
++    for(const char *p = dos_name; *p; p++)
++        if(*p == '\\' || *p == '/' || *p == ':')
++            b = p + 1;
++    if(strcasecmp(b, stop_file))
++        return;
++    {
++        /* EMU2_DUMP=<prefix>: write DGROUP (64 KB at load segment + 23D6) each time the stop file closes */
++        const char *dp = getenv("EMU2_DUMP");
++        if(dp && det_load_seg)
++        {
++            char fn[512];
++            snprintf(fn, sizeof(fn), "%s.%d", dp, stop_count + 1);
++            FILE *df = fopen(fn, "wb");
++            if(df)
++            {
++                fwrite(memory + (det_load_seg + 0x23D6) * 16, 1, 0x10000, df);
++                fclose(df);
++            }
++        }
++    }
++    if(++stop_count >= stop_after)
++    {
++        det_screen_log("END (stop file closed)");
++        if(msglog)
++            fflush(msglog);
++        if(trace)
++            fflush(trace);
++        exit(0);
++    }
++}
++
++/* a changed character in text page 0 (direct video writes) */
++void det_vmem(unsigned off, unsigned char ch)
++{
++    off >>= 1;
++    fprintf(textlog, "V %u %u %02X\n", off / 80, off % 80, ch);
++}
++
++void det_int10(unsigned ax, unsigned bx, unsigned cx, unsigned dx)
++{
++    if(!textlog)
++        return;
++    unsigned ah = ax >> 8, al = ax & 0xFF;
++    unsigned page = (bx >> 8) & 7;
++    unsigned col = memory[0x450 + page * 2], row = memory[0x451 + page * 2];
++    switch(ah)
++    {
++    case 0x02: fprintf(textlog, "G %u %u %u\n", page, dx >> 8, dx & 0xFF); break;
++    case 0x06:
++    case 0x07: fprintf(textlog, "%c %u %u %u %u %u %02X\n", ah == 6 ? 'U' : 'D', al, cx >> 8, cx & 0xFF,
++                       dx >> 8, dx & 0xFF, bx >> 8); break;
++    case 0x09:
++    case 0x0A: fprintf(textlog, "W %u %u %u %02X %u %02X\n", page, row, col, al, cx, bx & 0xFF); break;
++    case 0x0E: fprintf(textlog, "T %u %u %u %02X\n", page, row, col, al); break;
++    case 0x13: fprintf(textlog, "S %u %u %u %u\n", page, dx >> 8, dx & 0xFF, cx); break;
++    case 0x00: fprintf(textlog, "M %02X\n", al); break;
++    }
++}
++
++static int finish(void)
++{
++    det_screen_log("END (key script exhausted)");
++    if(msglog)
++        fflush(msglog);
++    if(trace)
++        fflush(trace);
++    exit(0);
++}
++
++/* blocking: the program is in a blocking key read.
++ * non-blocking (kbhit): a key is only offered after the program has polled
++ * wait_polls times without reading the clock, i.e. it is in a pure
++ * "press any key" loop rather than a timed delay. */
++int det_next_key(int blocking)
++{
++    if(!blocking)
++    {
++        if(++polls < wait_polls)
++            return -1;
++    }
++    polls = 0;
++    if(keypos < nkeys)
++    {
++        det_screen_log("key wait");
++        return keys[keypos++];
++    }
++    if(end_key >= 0 && end_used < end_max)
++    {
++        end_used++;
++        det_screen_log("key wait (end key)");
++        return end_key;
++    }
++    return finish();
++}
+diff --git a/src/det.h b/src/det.h
+new file mode 100644
+index 0000000..dd762b4
+--- /dev/null
++++ b/src/det.h
+@@ -0,0 +1,22 @@
++#ifndef DET_H
++#define DET_H
++/* Deterministic / scripted mode for running NFL Challenge as a test oracle.
++ * Enabled by setting EMU2_DET=1.  See det.c for the environment variables. */
++#include <stdint.h>
++extern int det_enabled;
++extern uint64_t det_us;            /* virtual microseconds since start */
++void det_init(void);
++void det_instruction(uint16_t cs, uint16_t ip);   /* called before each instruction */
++void det_advance_us(uint64_t us);
++uint64_t det_epoch_us(void);       /* virtual wall-clock (unix epoch, us) */
++int det_seed_valid(void);
++uint32_t det_seed(void);
++/* keyboard */
++void det_time_query(void);         /* program read the clock (resets wait detector) */
++int det_next_key(int blocking);    /* -1 if none available now */
++void det_screen_log(const char *why);
++void det_file_closed(const char *dos_name);
++extern int det_vtext;
++void det_vmem(unsigned off, unsigned char ch);
++void det_int10(unsigned ax, unsigned bx, unsigned cx, unsigned dx);
++#endif
+diff --git a/src/dos.c b/src/dos.c
+index c550737..4803e59 100644
+--- a/src/dos.c
++++ b/src/dos.c
+@@ -3,6 +3,7 @@
+ #include "dbg.h"
+ #include "dosnames.h"
+ #include "emu.h"
++#include "det.h"
+ #include "env.h"
+ #include "keyb.h"
+ #include "loader.h"
+@@ -64,6 +65,7 @@ static uint32_t get_static_memory(uint16_t bytes, uint16_t align)
+ #define max_handles (0x10000)
+ static FILE *handles[max_handles];
+ static uint16_t devinfo[max_handles];
++static char det_names[max_handles][80]; /* DOS name per handle (det mode stop rule) */
+ 
+ static uint16_t guess_devinfo(FILE *f)
+ {
+@@ -1608,7 +1610,7 @@ void intr21(void)
+     }
+     case 0x2A: // GET SYSTEM DATE
+     {
+-        time_t tm = time(0);
++        time_t tm = det_enabled ? (time_t)(det_epoch_us() / 1000000) : time(0);
+         struct tm lt;
+         if(localtime_r(&tm, &lt))
+         {
+@@ -1624,6 +1626,9 @@ void intr21(void)
+         break;
+     case 0x2C: // GET SYSTEM TIME
+     {
++        det_time_query();
++        if(det_enabled)
++            update_timer();
+         // Use BIOS time: 1573040 ticks per day
+         uint32_t bios_timer = get_bios_timer() * 1080;
+         uint32_t bsec = bios_timer / 19663;
+@@ -1696,12 +1701,36 @@ void intr21(void)
+         break;
+     }
+     case 0x3C: // CREATE FILE
+-        dos_open_file(1, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
+-        break;
+     case 0x3D: // OPEN EXISTING FILE
+-        dos_open_file(0, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
++        if(det_enabled)
++        {
++            char nm[80];
++            int a = cpuGetAddrDS(cpuGetDX()), k;
++            for(k = 0; k < 79 && memory[a + k]; k++)
++                nm[k] = memory[a + k];
++            nm[k] = 0;
++            int ok;
++            if((cpuGetAX() >> 8) == 0x3C)
++                ok = dos_open_file(1, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
++            else
++                ok = dos_open_file(0, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
++            if(ok && cpuGetAX() < max_handles)
++                strcpy(det_names[cpuGetAX()], nm);
++            break;
++        }
++        if((cpuGetAX() >> 8) == 0x3D)
++        {
++            dos_open_file(0, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
++            break;
++        }
++        dos_open_file(1, cpuGetAX() & 0xFF, cpuGetAddrDS(cpuGetDX()));
+         break;
+     case 0x3E: // CLOSE FILE
++        if(det_enabled && cpuGetBX() < max_handles && det_names[cpuGetBX()][0])
++        {
++            det_file_closed(det_names[cpuGetBX()]);
++            det_names[cpuGetBX()][0] = 0;
++        }
+         dos_close_file(cpuGetBX());
+         break;
+     case 0x3F: // READ
+diff --git a/src/keyb.c b/src/keyb.c
+index f5e833c..1e3aed6 100644
+--- a/src/keyb.c
++++ b/src/keyb.c
+@@ -2,6 +2,7 @@
+ #include "codepage.h"
+ #include "dbg.h"
+ #include "emu.h"
++#include "det.h"
+ #include "os.h"
+ 
+ #include <errno.h>
+@@ -427,6 +428,20 @@ void keyb_wakeup(void)
+ 
+ int kbhit(void)
+ {
++    if(det_enabled)
++    {
++        if(queued_key == -1)
++        {
++            int k = det_next_key(0);
++            if(k != -1)
++            {
++                queued_key = k;
++                update_bios_state();
++                cpuTriggerIRQ(1);
++            }
++        }
++        return (queued_key == -1) ? 0 : queued_key;
++    }
+     if(queued_key == -1)
+     {
+         init_keyboard();
+@@ -465,9 +480,15 @@ int kbhit(void)
+     return (queued_key == -1) ? 0 : queued_key;
+ }
+ 
++void keyb_handle_irq(void);
+ int getch(int detect_brk)
+ {
+     int ret;
++    if(det_enabled && queued_key == -1)
++    {
++        queued_key = det_next_key(1);
++        keyb_handle_irq();
++    }
+     while(queued_key == -1)
+     {
+         if(kbhit())
+@@ -488,6 +509,8 @@ int getch(int detect_brk)
+ 
+ void update_keyb(void)
+ {
++    if(det_enabled)
++        return;
+     // See if any key is available:
+     if(tty_fd >= 0 && term_raw && !waiting_key && queued_key == -1)
+         kbhit();
+diff --git a/src/loader.c b/src/loader.c
+index b43428a..58eef2f 100644
+--- a/src/loader.c
++++ b/src/loader.c
+@@ -820,6 +820,7 @@ int dos_load_exe(FILE *f, uint16_t psp_mcb)
+     }
+     unsigned data_size = data_blocks * 512 - head_size;
+     unsigned load_seg = psp_mcb + 17;
++    { extern uint16_t det_load_seg; if(!det_load_seg) det_load_seg = load_seg; }
+ 
+     // Get max and min memory needed
+     // EXE size is size of data + PSP:
+diff --git a/src/main.c b/src/main.c
+index c40d330..54a1383 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -5,6 +5,7 @@
+ #include "dos.h"
+ #include "dosnames.h"
+ #include "emu.h"
++#include "det.h"
+ #include "keyb.h"
+ #include "timer.h"
+ #include "video.h"
+@@ -308,6 +309,7 @@ int main(int argc, char **argv)
+     if(argc < 2)
+         print_usage_error("program name expected.");
+ 
++    det_init();
+     // Init debug facilities
+     init_debug(argv[1]);
+     init_cpu();
+@@ -343,7 +345,8 @@ int main(int argc, char **argv)
+     itv.it_interval.tv_usec = 54925;
+     itv.it_value.tv_sec = 0;
+     itv.it_value.tv_usec = 54925;
+-    setitimer(ITIMER_REAL, &itv, 0);
++    if(!det_enabled)
++        setitimer(ITIMER_REAL, &itv, 0);
+     if(!skip_init_bios)
+         init_bios_mem();
+     video_init_mem();
+diff --git a/src/timer.c b/src/timer.c
+index dba9b48..111c882 100644
+--- a/src/timer.c
++++ b/src/timer.c
+@@ -2,6 +2,7 @@
+ #include "timer.h"
+ #include "dbg.h"
+ #include "emu.h"
++#include "det.h"
+ 
+ #include <inttypes.h>
+ #include <math.h>
+@@ -16,6 +17,22 @@ static uint64_t start_timer = 0;
+ // Reads BIOS timer.
+ // We emulate the timer as counting exactly 1573040 (0x1800B0) counts per day,
+ // as per IBM PC standard; this gives a frequency of (19663/1080)Hz
++static void det_gettimeofday(struct timeval *tv)
++{
++    if(det_enabled)
++    {
++        uint64_t us = det_epoch_us();
++        tv->tv_sec = us / 1000000;
++        tv->tv_usec = us % 1000000;
++    }
++    else
++        gettimeofday(tv, 0);
++}
++static time_t det_time(void)
++{
++    return det_enabled ? (time_t)(det_epoch_us() / 1000000) : time(0);
++}
++
+ static int64_t time_to_bios(struct timeval tv)
+ {
+     int64_t sec = tv.tv_sec;
+@@ -26,14 +43,17 @@ static int64_t time_to_bios(struct timeval tv)
+ void update_timer(void)
+ {
+     struct timeval tv;
+-    gettimeofday(&tv, 0);
++    det_gettimeofday(&tv);
+     if(start_timer == 0) {
+         // Create a time_t value at the start of the day, in local time
+         struct timeval td = tv;
+         struct tm lt;
+-        localtime_r(&td.tv_sec, &lt);
++        if(det_enabled)
++            gmtime_r(&td.tv_sec, &lt);
++        else
++            localtime_r(&td.tv_sec, &lt);
+         lt.tm_sec = lt.tm_min = lt.tm_hour = 0;
+-        td.tv_sec = mktime(&lt);
++        td.tv_sec = det_enabled ? timegm(&lt) : mktime(&lt);
+         start_timer = time_to_bios(td);
+     }
+ 
+@@ -48,7 +68,7 @@ void update_timer(void)
+ static void set_timer(unsigned x)
+ {
+     struct timeval tv;
+-    gettimeofday(&tv, 0);
++    det_gettimeofday(&tv);
+     start_timer = time_to_bios(tv) + x;
+     update_timer();
+ }
+@@ -77,7 +97,7 @@ static struct i8253_timer
+ static long get_timer_clock(void)
+ {
+     struct timeval tv;
+-    gettimeofday(&tv, 0);
++    det_gettimeofday(&tv);
+     // us in microseconds
+     // (don't use full seconds resolution, to avoid losing precision
+     double us = (tv.tv_sec & 0xFFFFFF) * 1000000.0 + tv.tv_usec;
+@@ -256,10 +276,18 @@ void intr1A(void)
+     {
+     case 0: // TIME
+     {
++        det_time_query();
+         update_timer();
+         cpuSetDX(bios_timer & 0xFFFF);
+         cpuSetCX((bios_timer >> 16) & 0xFFFF);
+         cpuSetAX(bios_dater);
++        if(det_enabled && det_seed_valid())
++        {
++            /* NFL Challenge seeds its RNG from this value */
++            cpuSetDX(det_seed() & 0xFFFF);
++            cpuSetCX(det_seed() >> 16);
++            cpuSetAX(0);
++        }
+         debug(debug_int, "GET TIME: %02x:%04x:%04x\n", cpuGetAX(), cpuGetCX(),
+               cpuGetDX());
+         break;
+@@ -274,7 +302,7 @@ void intr1A(void)
+     }
+     case 2: // GET RTC TIME
+     {
+-        time_t tm = time(0);
++        time_t tm = det_time();
+         struct tm lt;
+         if(localtime_r(&tm, &lt))
+         {
+@@ -285,7 +313,7 @@ void intr1A(void)
+     }
+     case 4: // GET RTC DATE
+     {
+-        time_t tm = time(0);
++        time_t tm = det_time();
+         struct tm lt;
+         if(localtime_r(&tm, &lt))
+         {
+diff --git a/src/video.c b/src/video.c
+index 929f5f2..bc36bac 100644
+--- a/src/video.c
++++ b/src/video.c
+@@ -2,6 +2,7 @@
+ #include "codepage.h"
+ #include "dbg.h"
+ #include "emu.h"
++#include "det.h"
+ #include "env.h"
+ #include "keyb.h"
+ 
+@@ -228,7 +229,7 @@ static void exit_video(void)
+ static void init_video(void)
+ {
+     debug(debug_video, "starting video emulation.\n");
+-    int tty_fd = open("/dev/tty", O_NOCTTY | O_WRONLY);
++    int tty_fd = open(det_enabled ? "/dev/null" : "/dev/tty", O_NOCTTY | O_WRONLY);
+     if(tty_fd < 0)
+         print_error("error at open TTY, %s\n", strerror(errno));
+     tty_file = fdopen(tty_fd, "w");
+@@ -643,6 +644,8 @@ void video_putch(char ch)
+ // VIDEO int
+ void intr10(void)
+ {
++    if(det_enabled)
++        det_int10(cpuGetAX(), cpuGetBX(), cpuGetCX(), cpuGetDX());
+     debug(debug_int, "V-10%04X: BX=%04X\n", cpuGetAX(), cpuGetBX());
+     debug(debug_video, "V-10%04X: BX=%04X CX=%04X DX=%04X\n", cpuGetAX(), cpuGetBX(),
+           cpuGetCX(), cpuGetDX());

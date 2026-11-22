@@ -1,0 +1,28 @@
+# Parity set, multi-game sessions: 25 runs of 4 games each (Color 0); games 2-4 of a
+# session continue the random stream of game 1. Generated with Python random seed 20261015.
+# Run: python3 runner.py jobs/parity_multi.txt --out ../runs/parity_multi --games 4 --color 0 --jobs 8
+M001 2063624182 Bengals Chargers
+M002 3549325438 Packers Oilers
+M003 3018606458 Bengals Eagles
+M004 4109090167 Saints 49ers
+M005 911415580 Giants Chargers
+M006 3811665356 Colts Dolphins
+M007 1858038761 Bills Lions
+M008 826911568 Steelers Cards
+M009 4237965913 Rams Seahawks
+M010 1433702758 Steelers Oilers
+M011 2107376328 49ers Colts
+M012 2570793403 Colts Patriots
+M013 83467865 Cowboys Packers
+M014 2662802479 Saints Colts
+M015 3963748280 Rams Lions
+M016 3171139370 Redskins Chiefs
+M017 3886319993 Falcons Eagles
+M018 3919953961 Raiders Colts
+M019 1192579642 Chiefs Broncos
+M020 518073054 Colts Bucs
+M021 25351689 Redskins Chargers
+M022 3016150194 Chiefs Giants
+M023 3151401107 Oilers Broncos
+M024 2052085370 Seahawks Raiders
+M025 312797966 Rams Broncos

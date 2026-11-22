@@ -1,0 +1,11 @@
+# name   seed        home      visitor
+R01      12345       Bills     Dolphins
+R02      999         Bills     Dolphins
+R03      1           49ers     Seahawks
+R04      2026        Bears     Packers
+R05      4000000000  Cowboys   Redskins
+R06      777         Steelers  Raiders
+R07      31337       Vikings   Lions
+R08      65535       Chiefs    Broncos
+R09      65536       Saints    Falcons
+R10      424242      Giants    Eagles

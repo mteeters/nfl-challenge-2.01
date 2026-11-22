@@ -1,0 +1,5 @@
+# keep oracle output byte for byte (STATS.LOG uses CRLF; traces are compared exactly)
+reference/** -text
+tests/data/** -text
+*.bin binary
+*.patch -text
