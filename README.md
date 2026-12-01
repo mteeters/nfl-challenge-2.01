@@ -1,143 +1,183 @@
-# nfl-challenge-py
+# NFL Challenge 2.01 in Python
 
-An exact Python re-implementation of the simulation engine of **XOR NFL Challenge 2.01**
-(MS-DOS, 1985-86, `NFL.EXE`).
-
-The goal is a Python program that, given the same seed, teams and settings, produces
-**exactly** the same game as the original: the same random-number stream, the same
-`STATS.LOG` byte for byte, and the same play-by-play. Graphics are out of scope; the
-target is computer-vs-computer games with graphics off (`CONFIG.NFL` Color 0).
-
-It plays computer-vs-computer games from the game's own team files and, for the same
-seed, gives the original's game play for play: the same random-number stream, the same
-`STATS.LOG` byte for byte, the same play-by-play. Graphics are out of scope (`CONFIG.NFL`
-Color 0).
+An exact Python re-implementation of the game engine of **XOR NFL Challenge 2.01**
+(MS-DOS, 1985-86). Give it two teams and a seed and it plays the same game the original
+`NFL.EXE` plays: the same play calls, the same play-by-play, the same final score and the
+same `STATS.LOG`, byte for byte. Both teams are coached by the computer, and there are no
+graphics: it prints the game as text.
 
 NFL Challenge was published by XOR Corporation. This project is an independent
-re-implementation and is not affiliated with or endorsed by XOR or the NFL. You need your
-own copy of the game (below).
+re-implementation, not affiliated with or endorsed by XOR or the NFL. **It does not include
+the game:** you need your own copy of NFL Challenge 2.01 (below).
 
-## Status
+## What you need
 
-The 2.01 port is complete: whole sessions, from the start-up and coin toss through every
-game and `STATS.LOG`, match the original, with the Normal and Advanced computer coaches.
-This repository is that release (tag `port-2.01`).
+- **Python 3.11 or later.** Check with `python3 --version` (on Windows, `py --version`).
+  Nothing else: the port uses only Python's standard library.
+- **Git**, to download the code (or download the ZIP from GitHub's green **Code** button).
+- **Your copy of NFL Challenge 2.01**: the folder with `NFL.EXE`, `CURVES.NFL`,
+  `CONFIG.NFL` and the team files (`BILLS.NFL`, `BILLS.ROS`, ...). The Python port reads
+  the team and data files; it doesn't run `NFL.EXE`. The version must be 2.01 (`NFL.EXE`
+  md5 `f5f17462baf4cfe1f5d5bf15be14ae7a`).
 
-## Repository layout
+## Install
 
-```text
-src/nflchallenge/    the Python port (phase 3): rng.py, softfloat.py, clock.py, memory.py,
-                     crt.py, loaders.py, curves.py, field.py, play.py, kicks.py, lineup.py,
-                     situation.py, arith.py, tables.py, engine.py, report.py, specials.py,
-                     stats.py, fieldview.py, gametime.py, screen.py, after.py, roster.py, coach.py,
-                     game.py, statslog.py, pbp.py, images.py, startup.py, overlays.py
-  data/                the game's built-in data: dgroup.txt (hex) and named tables
-                       (play_tables.toml, report_tables.toml, roster_tables.toml,
-                       coach_tables.toml)
-tools/               play.py: plays a session in Python from nothing (game files, seed, two
-                     teams) and prints its play-by-play and score; play_recorded.py: a
-                     reference game from the original's recorded state at kickoff;
-                     random_check.py: random seeds and teams, played in Python and in the
-                     oracle (or prepared for DOSBox) and compared
-tests/               pytest tests; tests/data holds test vectors (soft-float, recorded calls and snaps, ...)
-oracle/              everything needed to run the original game deterministically
-  setup.sh             builds emu2 + NFL_DET.EXE from YOUR NFL.EXE into oracle/build
-  runner.py            plays games in the emulator, writes RNG trace / STATS.LOG / play-by-play
-  cmp.py               compares two runs or two folders of runs
-  pbp.py               builds the play-by-play from the emulator's text log
-  seedpatch/           the seed-file and virtual-clock patches (8086 asm + builder)
-  emu2/                patches for the emu2 emulator (deterministic mode, debug options)
-  softfloat/           harness that runs the game's own floating-point routines
-  crt/                 harness that runs the game's own file reading, scanf and sprintf
-  curves/              call-by-call check of the curve and rating functions in whole games
-  resolve/             call-by-call check of resolve_play (whole data segment) in whole games
-  report/              snap-by-snap check of run_play and stats_update (data segment, text) in whole games
-  after/               snap-by-snap check of after_play (injuries, substitutions) in whole games
-  coach/               check of every play selection (computer coaches, clocks) in whole games
-  game/                check of the game flow: each quarter and break, and whole games in one run
-  statslog/            check of the STATS.LOG writer: the data segment, the file byte for byte
-  session/             whole sessions from nothing against the reference runs' trace, play-by-play, STATS.LOG
-  clock/               check of the clock model against traces of the game's clock reads
-  loaders/             memory dumps around the data-file loaders, edited/damaged file variants, the check
-  jobs/                job lists (name seed home visitor) for the reference sets
-docs/                documentation (start at docs/README.md)
-```
+1. Download the code:
 
-## The original game files are not included
+   ```sh
+   git clone https://github.com/mteeters/nfl-challenge-2.01.git
+   cd nfl-challenge-2.01
+   ```
 
-`NFL.EXE`, the team files and the other data files of NFL Challenge are not part of this
-repository. (The Python port does not need `NFL.EXE`: the game's built-in tables were
-extracted into `src/nflchallenge/data/`, partly as readable TOML tables; it does read the
-data files.) Put your copy of the game (version 2.01, `NFL.EXE` md5
-`f5f17462baf4cfe1f5d5bf15be14ae7a`) in a folder named `game/` at the top of the repo (it is
-git-ignored; a symbolic link works), or point `NFL_GAME` at it.
+2. Copy your NFL Challenge folder into the repository as `game/`, so that
+   `game/NFL.EXE` and `game/BILLS.NFL` exist. (`game/` is ignored by git, so it is never
+   uploaded.) To keep the game where it is instead, use a link, or point to it each time:
 
-## Quick start (oracle)
+   ```sh
+   ln -s /path/to/NFL game                 # macOS and Linux: a link named game
+   export NFL_GAME=/path/to/NFL            # or set NFL_GAME (Windows: set NFL_GAME=C:\NFL)
+   ```
+
+   `--game-dir PATH` on the command line works too.
+
+That's all you need to play. Installing the package is only needed to run the tests
+(below).
+
+## Play a game
 
 ```sh
-# once: build the emulator and the patched game (needs git, a C compiler, make, python3)
-NFL_GAME=/path/to/NFL sh oracle/setup.sh
+python3 tools/play.py Bills Dolphins --seed 12345
+```
 
-# play the 10 reference jobs with graphics off, twice, and compare the runs
+On Windows use `py` in place of `python3`.
+
+- **The teams:** the home team comes first, then the visitors. A team's name is its team
+  file's name without `.NFL`, in any case: `BILLS.NFL` is `Bills`, `49ERS.NFL` is `49ers`.
+  List yours with `ls game/*.NFL` (Windows: `dir game\*.NFL`). Team files you made or
+  edited in the original game work the same way.
+- **The seed** picks the game. The same teams and seed always give the same game, and it's
+  the game the original plays with that seed. Leave it out and it is 12345.
+
+What you see: the coin toss, then every play with the offense's and defense's calls
+(`HB Trap vs 10 Blitz Man`), the result, the ball carrier and tackler, penalties and
+scores, quarter by quarter, and the final score:
+
+```text
+Game 1: Dolphins at Bills, seed 12345
+  [toss] The Dolphins call TAILS... It is HEADS Bills win the toss! and Elect to Receive
+
+== Quarter 1 ==
+  Kickoff... 45 yards. Returned 14 yards.
+  HB Option Weak vs 10 Five Under
+  Run... Gained 3 yards. Carried by #28, RB Greg Bell. Tackled by #51, LB Mark Brown.
+  ...
+Final: Dolphins 37, Bills 20
+generator state 66BDA92F, 314520 clock reads
+```
+
+The last line is for checking against the original: the random-number generator's state
+at the end, and how many times the game read its clock.
+
+### Options
+
+| Option | What it does |
+| --- | --- |
+| `--seed N` | The game's seed (default 12345). |
+| `--games N` | Play N games in a row in one session, as the original does. |
+| `--stats FILE` | Write the session's `STATS.LOG` (the box scores and player stats) to FILE. |
+| `--all` | Print every line of text the game shows, not only the play-by-play. |
+| `--game-dir PATH` | The game folder, if it isn't `game/` or `$NFL_GAME`. |
+
+For example, two games with the stats file:
+
+```sh
+python3 tools/play.py Jets Broncos --seed 2990625620 --games 2 --stats STATS.LOG
+```
+
+To keep a game, send it to a file: `python3 tools/play.py Bills Dolphins > game.txt`.
+
+## Run the tests (optional)
+
+The tests check the port's pieces against values recorded from the original. To run them,
+install the package with its test tools, ideally in a virtual environment:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest
+```
+
+Some tests are skipped, each with its reason:
+
+- Tests that need your game files are skipped unless `game/` (or `NFL_GAME`) is there.
+- Tests that compare against captured runs of the original are skipped: those captures
+  (`reference/`) aren't in the public release.
+- Tests that run the original game's own code need the oracle (next section).
+- Two tests that rebuild the oracle's patches from their assembly source need `nasm`.
+
+## Check it against the original (advanced)
+
+The oracle runs your `NFL.EXE` in a patched copy of the
+[emu2](https://github.com/dmsc/emu2) DOS emulator, deterministically, so you can compare
+its games with the Python port's. It needs Linux or macOS with git, a C compiler and
+`make`.
+
+```sh
+# once: builds the emulator and the patched game into oracle/build
+sh oracle/setup.sh                    # or NFL_GAME=/path/to/NFL sh oracle/setup.sh
+
+# random seeds and teams, each played in Python and in the original, then compared
+python3 tools/random_check.py --count 20 --jobs 2
+```
+
+`random_check.py` logs every seed (`runs/random/seeds.log`). If a game differs, it names
+the first random draw made in a different place in the code and the play-by-play line it
+came after. Options: `--games 2` plays two-game sessions, `--advanced` uses the Advanced
+computer coaches. `--dosbox FOLDER` also writes each session as a folder to play in
+DOSBox, and `--compare-dosbox FOLDER runs/random/python` compares DOSBox's results with
+the Python port's.
+
+To check that the oracle itself is deterministic on your machine, play its 10 reference
+games twice and compare (`RESULT MATCH` means it is):
+
+```sh
 cd oracle
 python3 runner.py jobs/reference.txt --out ../runs/a --color 0 --jobs 4
 python3 runner.py jobs/reference.txt --out ../runs/b --color 0 --jobs 4
 python3 cmp.py ../runs/a ../runs/b
 ```
 
-`RESULT MATCH` means the oracle is deterministic on your machine. Details:
-[docs/oracle.md](docs/oracle.md).
+More in [docs/oracle.md](docs/oracle.md).
 
-## Tests
+## What's in the repository
 
-Python 3.11 or later.
-
-```sh
-pip install -e .[dev]
-pytest
+```text
+src/nflchallenge/   the Python port; data/ holds the game's built-in tables
+tools/              play.py (play a game), random_check.py (compare with the original),
+                    play_recorded.py (a game from the original's recorded kickoff state)
+tests/              the tests and their recorded test data
+oracle/             the deterministic emulator setup and its checking tools
+docs/               how the original engine works and how the port was written
 ```
 
-The reverse-engineering material (the pseudo-C of `NFL.EXE`, its listings and the lifter)
-and `reference/`, the original's captured runs, are not in this public release; the tests
-that compare against those captures are skipped. Tests that need the original game files are skipped unless `game/` (or `NFL_GAME`) is
-present; the ones that run the original code also need the oracle build
-(`sh oracle/setup.sh`, which also builds `oracle/build/SFH.COM`). Two tests re-assemble
-the committed binaries from their sources and are skipped when `nasm` is not installed;
-they only matter if someone edits the `.asm` files.
+The reverse-engineering material (the decompiled `NFL.EXE` and its listings) isn't in this
+public release. The documentation still names those files where they were used.
 
-## Playing a game in Python
+## Status
 
-With the original game files in `game/` (or `NFL_GAME`):
-
-```sh
-python3 tools/play.py Bills Dolphins --seed 12345              # home team first
-python3 tools/play.py Jets Broncos --seed 2990625620 --games 2 --stats STATS.LOG
-```
-
-The session is the one the oracle plays (`NFL.EXE /l`, Color 0, computer coaches); the
-same seed gives the original's game, play for play.
-
-To check that on seeds nobody chose, `tools/random_check.py` picks random seeds and
-teams, logs them (`runs/random/seeds.log`), plays each session in Python and in the
-oracle (it needs `sh oracle/setup.sh`) and compares the random draws (where each was
-made, and the generator's state), the play-by-play and STATS.LOG. A difference names
-the first draw made at a different place in the code, with the play-by-play line it
-came after:
-
-```sh
-python3 tools/random_check.py --count 20 --jobs 2          # add --games 2, --advanced
-python3 tools/random_check.py --dosbox ~/dosbox-runs       # also a folder per session for DOSBox
-python3 tools/random_check.py --compare-dosbox ~/dosbox-runs runs/random/python   # every session folder
-```
+The port of 2.01 is complete. Whole sessions match the original, from the start-up and coin
+toss through every game to `STATS.LOG`, with both the Normal and the Advanced computer
+coaches. Graphics and the human-coached modes aren't ported: the target is
+computer-vs-computer games with graphics off (`CONFIG.NFL` Color 0).
 
 ## License
 
-MIT (see [LICENSE](LICENSE)) for this project's code and documentation. The original game,
-its files and its data remain the property of their owners.
+MIT (see [LICENSE](LICENSE)) for this project's code and documentation. NFL Challenge, its
+files and its data remain the property of their owners.
 
 ## Documentation
 
-Start at [docs/README.md](docs/README.md). The most important documents for writing the
-port are [docs/porting-rules.md](docs/porting-rules.md),
-[docs/engine/overview.md](docs/engine/overview.md) and
-[docs/engine/time-model.md](docs/engine/time-model.md).
+Start at [docs/README.md](docs/README.md). [docs/engine/overview.md](docs/engine/overview.md)
+explains how the engine works; [docs/porting-rules.md](docs/porting-rules.md) and
+[docs/engine/time-model.md](docs/engine/time-model.md) explain how the port was written.
