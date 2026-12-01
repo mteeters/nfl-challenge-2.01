@@ -18,7 +18,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'src'))
-from nflchallenge import game, pbp, startup, statslog  # noqa: E402
+from nflchallenge import game, loaders, pbp, startup, statslog  # noqa: E402
 from nflchallenge.report import NotPorted  # noqa: E402
 
 
@@ -33,6 +33,9 @@ def main():
     ap.add_argument('--game-dir', default=os.environ.get('NFL_GAME', os.path.join(ROOT, 'game')))
     a = ap.parse_args()
 
+    if not os.path.isdir(a.game_dir):
+        sys.exit("No game folder at %s.\nPut your NFL Challenge 2.01 folder there (as game/ in this "
+                 "repository), set NFL_GAME to it, or give --game-dir PATH." % a.game_dir)
     s = startup.Session(a.game_dir, a.seed, a.home, a.visitor, color=0)
     e, mem = s.e, s.e.mem
     done = [0]
@@ -74,6 +77,13 @@ def main():
         end = 'The original stops here: %s (exit code %d, issue #3).' % (x, x.code)
     except NotPorted as x:
         end = 'Not ported: %s' % x
+    except loaders.UnknownTeam as err:
+        sys.exit("No team named %r in %s.\nIts teams: %s" % (
+            a.home if a.home.lower() not in [n.lower() for n in err.names] else a.visitor,
+            a.game_dir, ', '.join(err.names)))
+    except loaders.LoadError as err:
+        sys.exit("Can't read the game files in %s: %s\nIs this the NFL Challenge 2.01 folder "
+                 "(NFL.EXE, CONFIG.NFL, CURVES.NFL and the team files)?" % (a.game_dir, err))
     if end:
         print('\n' + end)
     if a.stats:

@@ -38,7 +38,8 @@ the game:** you need your own copy of NFL Challenge 2.01 (below).
    export NFL_GAME=/path/to/NFL            # or set NFL_GAME (Windows: set NFL_GAME=C:\NFL)
    ```
 
-   `--game-dir PATH` on the command line works too.
+   `--game-dir PATH` on the command line works too. If the folder isn't found, or isn't
+   the NFL Challenge folder, `play.py` says so and where it looked.
 
 That's all you need to play. Installing the package is only needed to run the tests
 (below).
@@ -51,10 +52,10 @@ python3 tools/play.py Bills Dolphins --seed 12345
 
 On Windows use `py` in place of `python3`.
 
-- **The teams:** the home team comes first, then the visitors. A team's name is its team
-  file's name without `.NFL`, in any case: `BILLS.NFL` is `Bills`, `49ERS.NFL` is `49ers`.
-  List yours with `ls game/*.NFL` (Windows: `dir game\*.NFL`). Team files you made or
-  edited in the original game work the same way.
+- **The teams:** the home team comes first, then the visitors, by their short names as the
+  game's team selection lists them, in any case: `Bills`, `49ers`, `Raiders`. A wrong name
+  prints the league's list of teams. Teams you made or edited in the original game work the
+  same way.
 - **The seed** picks the game. The same teams and seed always give the same game, and it's
   the game the original plays with that seed. Leave it out and it is 12345.
 
