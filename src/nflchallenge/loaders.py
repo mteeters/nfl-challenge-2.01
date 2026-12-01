@@ -867,11 +867,24 @@ def pick_special_teams(mem, team):
 
 
 # ---------------------------------------------------------------- all of it
+class UnknownTeam(ValueError):
+    """A team name the league doesn't have; .names lists the ones it has."""
+
+    def __init__(self, short, names):
+        self.names = names
+        super().__init__('no team %r in this league; its teams: %s' % (short, ', '.join(names)))
+
+
 def team_index(mem, short):
     """League index of a team by its short name (case-insensitive), as the selection
     screen lists them."""
-    names = [s.lower() for _l, s in league_names(mem)]
-    return names.index(short.lower().encode('latin-1') if isinstance(short, str) else short.lower())
+    shorts = [s for _l, s in league_names(mem)]
+    names = [s.lower() for s in shorts]
+    want = short.lower().encode('latin-1') if isinstance(short, str) else short.lower()
+    if want not in names:
+        raise UnknownTeam(short if isinstance(short, str) else short.decode('latin-1'),
+                          [s.decode('latin-1') for s in shorts])
+    return names.index(want)
 
 
 def load_game_data(mem, game_dir, home, visitor, after=None):
